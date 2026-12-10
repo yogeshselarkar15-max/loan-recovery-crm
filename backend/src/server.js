@@ -58,7 +58,7 @@ app.use('/api/locations', locationRoutes);
 app.use('/api/dashboard', dashboardRoutes);
 
 // Serve built Admin Web Portal if present (single-server cloud deployment)
-const adminDist = path.resolve(process.cwd(), '../admin-web/dist');
+const adminDist = path.resolve(__dirname, '../../admin-web/dist');
 if (fs.existsSync(adminDist)) {
   app.use(express.static(adminDist));
   app.get('*', (req, res, next) => {
