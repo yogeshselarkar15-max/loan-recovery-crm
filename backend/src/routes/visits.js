@@ -1,7 +1,7 @@
 const express = require('express');
 const multer = require('multer');
 const { queryAll, queryGet, queryInsert, queryRun, sqlDate } = require('../db');
-const { authenticate } = require('../middleware/auth');
+const { authenticate, isAgent, isTL } = require('../middleware/auth');
 const { asyncHandler } = require('../utils/asyncHandler');
 const { saveVisitPhoto } = require('../utils/storage');
 
@@ -12,7 +12,13 @@ const upload = multer({
   limits: { fileSize: 12 * 1024 * 1024 },
 });
 
-// POST /api/visits — log field visit with geotagged photo proof & CRM update
+function generateReceiptNo(caseId) {
+  const datePart = new Date().toISOString().slice(0, 10).replace(/-/g, '');
+  const rand = Math.floor(1000 + Math.random() * 9000);
+  return `RCP-${datePart}-${caseId}-${rand}`;
+}
+
+// POST /api/visits — log field visit with geotagged photo proof, auto-receipt & CRM update
 router.post('/', authenticate, upload.single('photo'), asyncHandler(async (req, res) => {
   const b = req.body || {};
   const caseId = Number(b.case_id);
@@ -25,8 +31,16 @@ router.post('/', authenticate, upload.single('photo'), asyncHandler(async (req, 
     return res.status(404).json({ error: 'Loan case not found' });
   }
 
-  if (req.user.role === 'agent' && loanCase.assigned_agent_id !== req.user.id) {
+  if (isAgent(req.user) && loanCase.assigned_agent_id !== req.user.id) {
     return res.status(403).json({ error: 'You are not assigned to this case' });
+  }
+  if (isTL(req.user)) {
+    const teamAgent = loanCase.assigned_agent_id
+      ? await queryGet('SELECT tl_id FROM users WHERE id = ?', [loanCase.assigned_agent_id])
+      : null;
+    if (loanCase.assigned_tl_id !== req.user.id && teamAgent?.tl_id !== req.user.id) {
+      return res.status(403).json({ error: 'You do not have access to this team case' });
+    }
   }
 
   const visitStatus = String(b.visit_status || 'Visited').trim();
@@ -40,13 +54,17 @@ router.post('/', authenticate, upload.single('photo'), asyncHandler(async (req, 
     ? String(b.next_followup_date).trim()
     : (ptpDate || null);
 
+  const receiptNo = collectedAmount > 0
+    ? (b.receipt_no && String(b.receipt_no).trim() ? String(b.receipt_no).trim() : generateReceiptNo(caseId))
+    : '';
+
   const photoPath = await saveVisitPhoto(req.file);
 
   const info = await queryInsert(
     `INSERT INTO visits (
       case_id, agent_id, visit_status, latitude, longitude, accuracy, address_captured,
-      photo_path, ptp_date, ptp_amount, collected_amount, payment_mode, remarks, next_followup_date
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      photo_path, ptp_date, ptp_amount, collected_amount, payment_mode, receipt_no, remarks, next_followup_date
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     [
       caseId,
       req.user.id,
@@ -60,6 +78,7 @@ router.post('/', authenticate, upload.single('photo'), asyncHandler(async (req, 
       ptpAmount,
       collectedAmount,
       String(b.payment_mode || '').trim(),
+      receiptNo,
       String(b.remarks || '').trim(),
       nextFollowup,
     ]
@@ -87,7 +106,7 @@ router.post('/', authenticate, upload.single('photo'), asyncHandler(async (req, 
   );
 
   const summaryParts = [`Field visit: ${visitStatus}`];
-  if (collectedAmount > 0) summaryParts.push(`Collected ₹${collectedAmount}`);
+  if (collectedAmount > 0) summaryParts.push(`Collected ₹${collectedAmount} (${receiptNo})`);
   if (ptpDate) summaryParts.push(`PTP ${ptpDate}${ptpAmount ? ` (₹${ptpAmount})` : ''}`);
 
   await queryRun(
@@ -128,17 +147,30 @@ router.post('/', authenticate, upload.single('photo'), asyncHandler(async (req, 
   res.status(201).json({ visit: created });
 }));
 
-// GET /api/visits — list visits (Admin sees all with filters, Agent sees own)
+// GET /api/visits — Owner sees all; TL sees team visits; Agent sees own visits
 router.get('/', authenticate, asyncHandler(async (req, res) => {
   const clauses = [];
   const params = [];
 
-  if (req.user.role === 'agent') {
+  if (isAgent(req.user)) {
     clauses.push('v.agent_id = ?');
     params.push(req.user.id);
-  } else if (req.query.agent_id) {
-    clauses.push('v.agent_id = ?');
-    params.push(Number(req.query.agent_id));
+  } else if (isTL(req.user)) {
+    clauses.push('(u.tl_id = ? OR lc.assigned_tl_id = ?)');
+    params.push(req.user.id, req.user.id);
+    if (req.query.agent_id) {
+      clauses.push('v.agent_id = ?');
+      params.push(Number(req.query.agent_id));
+    }
+  } else {
+    if (req.query.tl_id) {
+      clauses.push('(u.tl_id = ? OR lc.assigned_tl_id = ?)');
+      params.push(Number(req.query.tl_id), Number(req.query.tl_id));
+    }
+    if (req.query.agent_id) {
+      clauses.push('v.agent_id = ?');
+      params.push(Number(req.query.agent_id));
+    }
   }
 
   if (req.query.case_id) {
@@ -167,7 +199,7 @@ router.get('/', authenticate, asyncHandler(async (req, res) => {
   const visits = await queryAll(
     `SELECT v.*,
             lc.loan_account_no, lc.borrower_name, lc.phone AS borrower_phone, lc.bank_nbfc, lc.area_zone, lc.address AS case_address,
-            u.agent_code, u.full_name AS agent_name
+            u.agent_code, u.full_name AS agent_name, u.tl_id
      FROM visits v
      JOIN loan_cases lc ON lc.id = v.case_id
      JOIN users u ON u.id = v.agent_id

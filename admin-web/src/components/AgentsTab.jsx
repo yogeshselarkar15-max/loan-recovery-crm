@@ -2,31 +2,45 @@ import React, { useEffect, useState } from 'react';
 import { UserPlus, KeyRound, Edit3, X, ShieldCheck, ShieldOff } from 'lucide-react';
 import { apiRequest, formatCurrency, formatDateTime } from '../api';
 
-export default function AgentsTab() {
+export default function AgentsTab({ user }) {
   const [agents, setAgents] = useState([]);
+  const [tls, setTls] = useState([]);
   const [loading, setLoading] = useState(true);
   const [banner, setBanner] = useState('');
   const [error, setError] = useState('');
 
+  const isOwner = user.role === 'admin' || user.role === 'owner';
+
   const [showCreate, setShowCreate] = useState(false);
   const [form, setForm] = useState({
+    role: 'agent',
     agent_code: '',
     username: '',
     password: '',
     full_name: '',
     phone: '',
     assigned_zone: '',
+    tl_id: '',
+    monthly_target: '',
   });
 
-  const [editAgent, setEditAgent] = useState(null);
-  const [editForm, setEditForm] = useState({ full_name: '', phone: '', assigned_zone: '', new_password: '' });
+  const [editMember, setEditMember] = useState(null);
+  const [editForm, setEditForm] = useState({
+    full_name: '',
+    phone: '',
+    assigned_zone: '',
+    tl_id: '',
+    monthly_target: '',
+    new_password: '',
+  });
 
-  async function loadAgents() {
+  async function loadTeam() {
     setLoading(true);
     setError('');
     try {
       const res = await apiRequest('/api/agents');
-      setAgents(res.agents);
+      setAgents(res.agents || []);
+      setTls(res.tls || []);
     } catch (err) {
       setError(err.message);
     } finally {
@@ -35,8 +49,23 @@ export default function AgentsTab() {
   }
 
   useEffect(() => {
-    loadAgents();
+    loadTeam();
   }, []);
+
+  function openCreateModal(defaultRole) {
+    setForm({
+      role: defaultRole,
+      agent_code: '',
+      username: '',
+      password: '',
+      full_name: '',
+      phone: '',
+      assigned_zone: '',
+      tl_id: '',
+      monthly_target: '',
+    });
+    setShowCreate(true);
+  }
 
   async function handleCreate(e) {
     e.preventDefault();
@@ -44,50 +73,54 @@ export default function AgentsTab() {
     setBanner('');
     try {
       const res = await apiRequest('/api/agents', { method: 'POST', body: form });
-      setBanner(`Agent ID created! Code: ${res.agent.agent_code}, Username: ${res.agent.username}`);
+      const created = res.agent;
+      setBanner(
+        `${created.role === 'tl' ? 'Team Leader' : 'Agent'} ID created! Code: ${created.agent_code}, Username: ${created.username}`
+      );
       setShowCreate(false);
-      setForm({ agent_code: '', username: '', password: '', full_name: '', phone: '', assigned_zone: '' });
-      await loadAgents();
+      await loadTeam();
     } catch (err) {
       setError(err.message);
     }
   }
 
-  function openEdit(agent) {
-    setEditAgent(agent);
+  function openEdit(member) {
+    setEditMember(member);
     setEditForm({
-      full_name: agent.full_name,
-      phone: agent.phone || '',
-      assigned_zone: agent.assigned_zone || '',
+      full_name: member.full_name,
+      phone: member.phone || '',
+      assigned_zone: member.assigned_zone || '',
+      tl_id: member.tl_id ? String(member.tl_id) : '',
+      monthly_target: member.monthly_target ? String(member.monthly_target) : '',
       new_password: '',
     });
   }
 
   async function handleUpdate(e) {
     e.preventDefault();
-    if (!editAgent) return;
+    if (!editMember) return;
     setError('');
     setBanner('');
     try {
-      await apiRequest(`/api/agents/${editAgent.id}`, {
+      await apiRequest(`/api/agents/${editMember.id}`, {
         method: 'PATCH',
         body: editForm,
       });
       setBanner(`Updated ${editForm.full_name}${editForm.new_password ? ' (password reset)' : ''}`);
-      setEditAgent(null);
-      await loadAgents();
+      setEditMember(null);
+      await loadTeam();
     } catch (err) {
       setError(err.message);
     }
   }
 
-  async function toggleActive(agent) {
+  async function toggleActive(member) {
     try {
-      await apiRequest(`/api/agents/${agent.id}`, {
+      await apiRequest(`/api/agents/${member.id}`, {
         method: 'PATCH',
-        body: { is_active: !agent.is_active },
+        body: { is_active: !member.is_active },
       });
-      await loadAgents();
+      await loadTeam();
     } catch (err) {
       setError(err.message);
     }
@@ -97,35 +130,123 @@ export default function AgentsTab() {
     <div>
       <div className="toolbar">
         <div style={{ fontSize: 13, color: 'var(--text-muted)' }}>
-          Create & manage Agent IDs, Login Passwords, Assigned Zones, and Access Control
+          {isOwner
+            ? 'Create & manage Team Leader (TL) IDs and Field Agent IDs, Targets, Zones, and Access'
+            : `Create & manage Field Agent IDs under your Team (${user.agent_code})`}
         </div>
-        <button className="btn btn-primary" onClick={() => setShowCreate(true)}>
-          <UserPlus size={15} /> Create New Agent ID
-        </button>
+        <div className="toolbar-group">
+          {isOwner && (
+            <button className="btn btn-outline" onClick={() => openCreateModal('tl')}>
+              <UserPlus size={15} /> Create TL ID
+            </button>
+          )}
+          <button className="btn btn-primary" onClick={() => openCreateModal('agent')}>
+            <UserPlus size={15} /> Create Agent ID
+          </button>
+        </div>
       </div>
 
       {banner && <div className="success-box">{banner}</div>}
       {error && <div className="error-box">{error}</div>}
 
+      {/* Team Leaders Section (Owner Only) */}
+      {isOwner && (
+        <div className="card" style={{ marginBottom: 16 }}>
+          <div className="toolbar" style={{ marginBottom: 10 }}>
+            <strong>Team Leaders (TLs) — {tls.length}</strong>
+            <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>
+              TLs sign in to this Web Portal to manage their own team & cases
+            </span>
+          </div>
+          <div className="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>TL ID & Name</th>
+                  <th>Username</th>
+                  <th>Zone</th>
+                  <th>Team Size & Cases</th>
+                  <th>Monthly Target / Collected</th>
+                  <th>Status</th>
+                  <th>Actions</th>
+                </tr>
+              </thead>
+              <tbody>
+                {loading ? (
+                  <tr><td colSpan={7}>Loading Team Leaders...</td></tr>
+                ) : tls.length === 0 ? (
+                  <tr><td colSpan={7} style={{ color: 'var(--text-muted)' }}>No Team Leaders yet. Click "Create TL ID" above.</td></tr>
+                ) : tls.map((t) => (
+                  <tr key={t.id}>
+                    <td>
+                      <div style={{ fontWeight: 700 }}>{t.full_name}</div>
+                      <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>{t.agent_code} · {t.phone || 'No phone'}</div>
+                    </td>
+                    <td><code>{t.username}</code></td>
+                    <td><span className="badge badge-amber">{t.assigned_zone || 'All Zones'}</span></td>
+                    <td>
+                      <div><strong>{t.team_agents_count}</strong> agents</div>
+                      <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>{t.team_cases_count} team cases</div>
+                    </td>
+                    <td>
+                      <div>Target: {formatCurrency(t.monthly_target)}</div>
+                      <div style={{ fontSize: 11, color: 'var(--success)', fontWeight: 700 }}>
+                        Collected: {formatCurrency(t.team_collected_amount)}
+                      </div>
+                    </td>
+                    <td>
+                      <span className={`badge ${t.is_active ? 'badge-green' : 'badge-red'}`}>
+                        {t.is_active ? 'Active TL' : 'Disabled'}
+                      </span>
+                    </td>
+                    <td>
+                      <div style={{ display: 'flex', gap: 6 }}>
+                        <button className="btn btn-outline btn-sm" onClick={() => openEdit(t)}>
+                          <Edit3 size={13} /> Edit / Key
+                        </button>
+                        <button
+                          className={`btn btn-sm ${t.is_active ? 'btn-danger' : 'btn-success'}`}
+                          onClick={() => toggleActive(t)}
+                        >
+                          {t.is_active ? <><ShieldOff size={13} /> Disable</> : <><ShieldCheck size={13} /> Enable</>}
+                        </button>
+                      </div>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
+      {/* Field Agents Section */}
       <div className="card">
+        <div className="toolbar" style={{ marginBottom: 10 }}>
+          <strong>{isOwner ? `All Field Agents — ${agents.length}` : `My Team Agents — ${agents.length}`}</strong>
+          <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>
+            Agents sign in on the Android APK Mobile App
+          </span>
+        </div>
         <div className="table-wrap">
           <table>
             <thead>
               <tr>
                 <th>Agent ID & Name</th>
-                <th>Login Username</th>
+                <th>Username</th>
+                {isOwner && <th>Reports To (TL)</th>}
                 <th>Assigned Zone</th>
                 <th>Cases & Overdue</th>
-                <th>Visits Today / Collected</th>
+                <th>Visits / Target vs Collected</th>
                 <th>Status & Last Ping</th>
                 <th>Actions</th>
               </tr>
             </thead>
             <tbody>
               {loading ? (
-                <tr><td colSpan={7}>Loading agents...</td></tr>
+                <tr><td colSpan={isOwner ? 8 : 7}>Loading agents...</td></tr>
               ) : agents.length === 0 ? (
-                <tr><td colSpan={7} style={{ color: 'var(--text-muted)' }}>No agents created yet. Click "Create New Agent ID" to add your field team.</td></tr>
+                <tr><td colSpan={isOwner ? 8 : 7} style={{ color: 'var(--text-muted)' }}>No agents created yet. Click "Create Agent ID" to add your field team.</td></tr>
               ) : agents.map((a) => (
                 <tr key={a.id}>
                   <td>
@@ -133,6 +254,15 @@ export default function AgentsTab() {
                     <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>{a.agent_code} · {a.phone || 'No phone'}</div>
                   </td>
                   <td><code>{a.username}</code></td>
+                  {isOwner && (
+                    <td>
+                      {a.tl_name ? (
+                        <span className="badge badge-amber">{a.tl_name} ({a.tl_code})</span>
+                      ) : (
+                        <span className="badge badge-gray">Direct (Owner)</span>
+                      )}
+                    </td>
+                  )}
                   <td><span className="badge badge-blue">{a.assigned_zone || 'All Zones'}</span></td>
                   <td>
                     <div><strong>{a.assigned_cases_count}</strong> cases</div>
@@ -140,7 +270,9 @@ export default function AgentsTab() {
                   </td>
                   <td>
                     <div><strong>{a.visits_today_count}</strong> today ({a.total_visits_count} total)</div>
-                    <div style={{ fontSize: 11, color: 'var(--success)', fontWeight: 600 }}>{formatCurrency(a.total_collected_amount)}</div>
+                    <div style={{ fontSize: 11, color: 'var(--success)', fontWeight: 600 }}>
+                      {formatCurrency(a.total_collected_amount)} / {formatCurrency(a.monthly_target)}
+                    </div>
                   </td>
                   <td>
                     <span className={`badge ${a.is_active ? (a.is_on_duty ? 'badge-green' : 'badge-amber') : 'badge-red'}`}>
@@ -170,23 +302,31 @@ export default function AgentsTab() {
         </div>
       </div>
 
-      {/* Create Agent Modal */}
+      {/* Create TL / Agent Modal */}
       {showCreate && (
         <div className="modal-backdrop" onClick={() => setShowCreate(false)}>
           <div className="modal" onClick={(e) => e.stopPropagation()}>
             <div className="toolbar">
-              <h3 style={{ margin: 0 }}>Create Field Agent ID</h3>
+              <h3 style={{ margin: 0 }}>
+                {form.role === 'tl' ? 'Create Team Leader (TL) ID' : 'Create Field Agent ID'}
+              </h3>
               <button className="btn btn-outline btn-sm" onClick={() => setShowCreate(false)}><X size={15} /></button>
             </div>
             <form onSubmit={handleCreate}>
               <div className="form-grid">
                 <div className="form-field">
-                  <label>Agent Code *</label>
-                  <input className="input" required placeholder="e.g., AG004" value={form.agent_code} onChange={(e) => setForm({ ...form, agent_code: e.target.value })} />
+                  <label>{form.role === 'tl' ? 'TL Code *' : 'Agent Code *'}</label>
+                  <input
+                    className="input"
+                    required
+                    placeholder={form.role === 'tl' ? 'e.g., TL003' : 'e.g., AG004'}
+                    value={form.agent_code}
+                    onChange={(e) => setForm({ ...form, agent_code: e.target.value })}
+                  />
                 </div>
                 <div className="form-field">
                   <label>Full Name *</label>
-                  <input className="input" required placeholder="Agent Name" value={form.full_name} onChange={(e) => setForm({ ...form, full_name: e.target.value })} />
+                  <input className="input" required placeholder="Full Name" value={form.full_name} onChange={(e) => setForm({ ...form, full_name: e.target.value })} />
                 </div>
                 <div className="form-field">
                   <label>Login Username *</label>
@@ -204,10 +344,27 @@ export default function AgentsTab() {
                   <label>Assigned Area / Zone</label>
                   <input className="input" placeholder="e.g., South Zone, 122001" value={form.assigned_zone} onChange={(e) => setForm({ ...form, assigned_zone: e.target.value })} />
                 </div>
+                <div className="form-field">
+                  <label>Monthly Recovery Target (₹)</label>
+                  <input type="number" className="input" placeholder="e.g., 250000" value={form.monthly_target} onChange={(e) => setForm({ ...form, monthly_target: e.target.value })} />
+                </div>
+                {isOwner && form.role === 'agent' && (
+                  <div className="form-field">
+                    <label>Assign Under Team Leader (TL)</label>
+                    <select className="select" value={form.tl_id} onChange={(e) => setForm({ ...form, tl_id: e.target.value })}>
+                      <option value="">Direct (No TL)</option>
+                      {tls.filter((t) => t.is_active).map((t) => (
+                        <option key={t.id} value={t.id}>{t.full_name} ({t.agent_code})</option>
+                      ))}
+                    </select>
+                  </div>
+                )}
               </div>
               <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 16 }}>
                 <button type="button" className="btn btn-outline" onClick={() => setShowCreate(false)}>Cancel</button>
-                <button type="submit" className="btn btn-primary">Create Agent ID</button>
+                <button type="submit" className="btn btn-primary">
+                  {form.role === 'tl' ? 'Create TL ID' : 'Create Agent ID'}
+                </button>
               </div>
             </form>
           </div>
@@ -215,12 +372,12 @@ export default function AgentsTab() {
       )}
 
       {/* Edit / Reset Password Modal */}
-      {editAgent && (
-        <div className="modal-backdrop" onClick={() => setEditAgent(null)}>
+      {editMember && (
+        <div className="modal-backdrop" onClick={() => setEditMember(null)}>
           <div className="modal" onClick={(e) => e.stopPropagation()}>
             <div className="toolbar">
-              <h3 style={{ margin: 0 }}>Edit Agent: {editAgent.agent_code}</h3>
-              <button className="btn btn-outline btn-sm" onClick={() => setEditAgent(null)}><X size={15} /></button>
+              <h3 style={{ margin: 0 }}>Edit {editMember.role === 'tl' ? 'TL' : 'Agent'}: {editMember.agent_code}</h3>
+              <button className="btn btn-outline btn-sm" onClick={() => setEditMember(null)}><X size={15} /></button>
             </div>
             <form onSubmit={handleUpdate}>
               <div className="form-field" style={{ marginBottom: 12 }}>
@@ -235,12 +392,27 @@ export default function AgentsTab() {
                 <label>Assigned Area / Zone (comma-separated for auto-assign)</label>
                 <input className="input" value={editForm.assigned_zone} onChange={(e) => setEditForm({ ...editForm, assigned_zone: e.target.value })} />
               </div>
+              <div className="form-field" style={{ marginBottom: 12 }}>
+                <label>Monthly Recovery Target (₹)</label>
+                <input type="number" className="input" value={editForm.monthly_target} onChange={(e) => setEditForm({ ...editForm, monthly_target: e.target.value })} />
+              </div>
+              {isOwner && editMember.role === 'agent' && (
+                <div className="form-field" style={{ marginBottom: 12 }}>
+                  <label>Team Leader (TL)</label>
+                  <select className="select" value={editForm.tl_id} onChange={(e) => setEditForm({ ...editForm, tl_id: e.target.value })}>
+                    <option value="">Direct (No TL)</option>
+                    {tls.map((t) => (
+                      <option key={t.id} value={t.id}>{t.full_name} ({t.agent_code})</option>
+                    ))}
+                  </select>
+                </div>
+              )}
               <div className="form-field" style={{ marginBottom: 16 }}>
                 <label><KeyRound size={12} /> Reset Password (leave blank to keep unchanged)</label>
                 <input className="input" type="password" minLength={6} placeholder="New password (optional)" value={editForm.new_password} onChange={(e) => setEditForm({ ...editForm, new_password: e.target.value })} />
               </div>
               <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
-                <button type="button" className="btn btn-outline" onClick={() => setEditAgent(null)}>Cancel</button>
+                <button type="button" className="btn btn-outline" onClick={() => setEditMember(null)}>Cancel</button>
                 <button type="submit" className="btn btn-primary">Save Changes</button>
               </div>
             </form>

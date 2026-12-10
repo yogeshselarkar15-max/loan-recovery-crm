@@ -2,7 +2,7 @@ const express = require('express');
 const multer = require('multer');
 const XLSX = require('xlsx');
 const { queryAll, queryGet, queryInsert, queryRun, sqlDate, sqlToday } = require('../db');
-const { authenticate, requireAdmin } = require('../middleware/auth');
+const { authenticate, requireOwnerOrTL, isOwner, isTL, isAgent } = require('../middleware/auth');
 const { asyncHandler } = require('../utils/asyncHandler');
 
 const router = express.Router();
@@ -18,14 +18,53 @@ function computeBucket(dpdDays, rawBucket) {
   return '90+';
 }
 
+function buildTeamScopeClause(user) {
+  if (isAgent(user)) {
+    return { clause: 'lc.assigned_agent_id = ?', params: [user.id] };
+  }
+  if (isTL(user)) {
+    return {
+      clause: '(lc.assigned_tl_id = ? OR lc.assigned_agent_id IN (SELECT id FROM users WHERE tl_id = ?))',
+      params: [user.id, user.id],
+    };
+  }
+  return { clause: '', params: [] };
+}
+
+async function canAccessCase(user, loanCase) {
+  if (isOwner(user)) return true;
+  if (isAgent(user)) return loanCase.assigned_agent_id === user.id;
+  if (isTL(user)) {
+    if (loanCase.assigned_tl_id === user.id) return true;
+    if (loanCase.assigned_agent_id) {
+      const ag = await queryGet('SELECT tl_id FROM users WHERE id = ?', [loanCase.assigned_agent_id]);
+      return Boolean(ag && ag.tl_id === user.id);
+    }
+  }
+  return false;
+}
+
 function buildCaseFilterWhere(query, user) {
   const clauses = [];
   const params = [];
 
-  if (user.role === 'agent') {
-    clauses.push('lc.assigned_agent_id = ?');
-    params.push(user.id);
-  } else if (query.assigned_agent_id) {
+  const scope = buildTeamScopeClause(user);
+  if (scope.clause) {
+    clauses.push(scope.clause);
+    params.push(...scope.params);
+  }
+
+  if (isOwner(user) && query.assigned_tl_id) {
+    if (query.assigned_tl_id === 'unassigned') {
+      clauses.push('lc.assigned_tl_id IS NULL');
+    } else {
+      const tlId = Number(query.assigned_tl_id);
+      clauses.push('(lc.assigned_tl_id = ? OR lc.assigned_agent_id IN (SELECT id FROM users WHERE tl_id = ?))');
+      params.push(tlId, tlId);
+    }
+  }
+
+  if (!isAgent(user) && query.assigned_agent_id) {
     if (query.assigned_agent_id === 'unassigned') {
       clauses.push('lc.assigned_agent_id IS NULL');
     } else {
@@ -49,6 +88,10 @@ function buildCaseFilterWhere(query, user) {
   if (query.status) {
     clauses.push('lc.status = ?');
     params.push(String(query.status));
+  }
+  if (query.settlement_status) {
+    clauses.push('lc.settlement_status = ?');
+    params.push(String(query.settlement_status));
   }
   if (query.batch_name) {
     clauses.push('lc.batch_name = ?');
@@ -74,15 +117,17 @@ function buildCaseFilterWhere(query, user) {
   return { whereSql, params };
 }
 
-// GET /api/cases/filters — distinct values for segregation dropdowns
+// GET /api/cases/filters — distinct values scoped to Owner / TL / Agent
 router.get('/filters', authenticate, asyncHandler(async (req, res) => {
-  const agentClause = req.user.role === 'agent' ? 'WHERE assigned_agent_id = ?' : '';
-  const agentParams = req.user.role === 'agent' ? [req.user.id] : [];
+  const scope = buildTeamScopeClause(req.user);
 
   const distinctCol = async (col) => {
+    const baseWhere = scope.clause
+      ? `WHERE ${scope.clause} AND lc.${col} IS NOT NULL AND lc.${col} != ''`
+      : `WHERE lc.${col} IS NOT NULL AND lc.${col} != ''`;
     const rows = await queryAll(
-      `SELECT DISTINCT ${col} AS val FROM loan_cases ${agentClause ? `${agentClause} AND` : 'WHERE'} ${col} IS NOT NULL AND ${col} != '' ORDER BY ${col} ASC`,
-      agentParams
+      `SELECT DISTINCT lc.${col} AS val FROM loan_cases lc ${baseWhere} ORDER BY lc.${col} ASC`,
+      scope.params
     );
     return rows.map((r) => r.val);
   };
@@ -99,7 +144,7 @@ router.get('/filters', authenticate, asyncHandler(async (req, res) => {
 }));
 
 // GET /api/cases/template — download sample Excel template
-router.get('/template', authenticate, requireAdmin, (req, res) => {
+router.get('/template', authenticate, requireOwnerOrTL, (req, res) => {
   const sampleRows = [
     {
       loan_account_no: 'LN-HDFC-1001',
@@ -154,9 +199,12 @@ router.get('/export', authenticate, asyncHandler(async (req, res) => {
     `SELECT lc.loan_account_no, lc.borrower_name, lc.phone, lc.alt_phone, lc.address, lc.city, lc.pincode,
             lc.area_zone, lc.bank_nbfc, lc.product_type, lc.bucket_dpd, lc.dpd_days, lc.emi_amount,
             lc.overdue_amount, lc.total_outstanding, lc.total_collected, lc.status,
+            lc.settlement_status, lc.settlement_amount,
             lc.ptp_date, lc.ptp_amount, lc.next_followup_date, lc.last_visit_at,
+            tl.agent_code AS assigned_tl_code, tl.full_name AS assigned_tl_name,
             u.agent_code AS assigned_agent_code, u.full_name AS assigned_agent_name
      FROM loan_cases lc
+     LEFT JOIN users tl ON tl.id = lc.assigned_tl_id
      LEFT JOIN users u ON u.id = lc.assigned_agent_id
      ${whereSql}
      ORDER BY lc.updated_at DESC`,
@@ -187,9 +235,12 @@ router.get('/', authenticate, asyncHandler(async (req, res) => {
 
   const ptpDateSql = sqlDate("NULLIF(lc.ptp_date, '')");
   const cases = await queryAll(
-    `SELECT lc.*, u.agent_code AS assigned_agent_code, u.full_name AS assigned_agent_name, u.phone AS assigned_agent_phone,
+    `SELECT lc.*,
+            tl.agent_code AS assigned_tl_code, tl.full_name AS assigned_tl_name,
+            u.agent_code AS assigned_agent_code, u.full_name AS assigned_agent_name, u.phone AS assigned_agent_phone,
             (SELECT COUNT(*) FROM visits v WHERE v.case_id = lc.id) AS visit_count
      FROM loan_cases lc
+     LEFT JOIN users tl ON tl.id = lc.assigned_tl_id
      LEFT JOIN users u ON u.id = lc.assigned_agent_id
      ${whereSql}
      ORDER BY
@@ -216,8 +267,8 @@ router.get('/', authenticate, asyncHandler(async (req, res) => {
   });
 }));
 
-// POST /api/cases — manual single case creation
-router.post('/', authenticate, requireAdmin, asyncHandler(async (req, res) => {
+// POST /api/cases — manual single case creation (Owner or TL for their team)
+router.post('/', authenticate, requireOwnerOrTL, asyncHandler(async (req, res) => {
   const b = req.body || {};
   if (!b.loan_account_no || !b.borrower_name) {
     return res.status(400).json({ error: 'Loan account number and borrower name are required' });
@@ -229,8 +280,19 @@ router.post('/', authenticate, requireAdmin, asyncHandler(async (req, res) => {
     return res.status(409).json({ error: `Case with Loan Account No "${loanNo}" already exists` });
   }
 
-  const agentId = b.assigned_agent_id ? Number(b.assigned_agent_id) : null;
-  const status = b.status || (agentId ? 'Assigned' : 'New');
+  let agentId = b.assigned_agent_id ? Number(b.assigned_agent_id) : null;
+  let tlId = isTL(req.user) ? req.user.id : (b.assigned_tl_id ? Number(b.assigned_tl_id) : null);
+
+  if (agentId) {
+    const ag = await queryGet("SELECT id, tl_id FROM users WHERE id = ? AND role = 'agent'", [agentId]);
+    if (!ag) return res.status(400).json({ error: 'Assigned agent not found' });
+    if (isTL(req.user) && ag.tl_id !== req.user.id) {
+      return res.status(403).json({ error: 'You can only assign cases to agents in your own team' });
+    }
+    if (!tlId && ag.tl_id) tlId = ag.tl_id;
+  }
+
+  const status = b.status || (agentId || tlId ? 'Assigned' : 'New');
   const dpd = Number(b.dpd_days) || 0;
   const bucket = computeBucket(dpd, b.bucket_dpd);
 
@@ -238,8 +300,8 @@ router.post('/', authenticate, requireAdmin, asyncHandler(async (req, res) => {
     `INSERT INTO loan_cases (
       loan_account_no, borrower_name, phone, alt_phone, address, city, pincode, area_zone,
       bank_nbfc, product_type, bucket_dpd, dpd_days, emi_amount, overdue_amount,
-      total_outstanding, status, assigned_agent_id, next_followup_date, batch_name, notes
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      total_outstanding, status, assigned_tl_id, assigned_agent_id, next_followup_date, batch_name, notes
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     [
       loanNo,
       String(b.borrower_name).trim(),
@@ -257,6 +319,7 @@ router.post('/', authenticate, requireAdmin, asyncHandler(async (req, res) => {
       Number(b.overdue_amount) || 0,
       Number(b.total_outstanding) || 0,
       status,
+      tlId,
       agentId,
       b.next_followup_date || null,
       String(b.batch_name || 'Manual Entry').trim(),
@@ -268,7 +331,7 @@ router.post('/', authenticate, requireAdmin, asyncHandler(async (req, res) => {
   await queryRun(
     `INSERT INTO case_activities (case_id, user_id, activity_type, summary, details)
      VALUES (?, ?, 'import', 'Case created manually', ?)`,
-    [caseId, req.user.id, agentId ? `Assigned to agent #${agentId}` : 'Unassigned']
+    [caseId, req.user.id, agentId ? `Assigned to agent #${agentId}` : (tlId ? `Assigned to TL #${tlId}` : 'Unassigned')]
   );
 
   const created = await queryGet('SELECT * FROM loan_cases WHERE id = ?', [caseId]);
@@ -284,14 +347,15 @@ function pickField(normRow, aliases) {
   return '';
 }
 
-// POST /api/cases/import — bulk Excel/CSV import with automatic segregation fields
-router.post('/import', authenticate, requireAdmin, upload.single('file'), asyncHandler(async (req, res) => {
+// POST /api/cases/import — bulk Excel/CSV import (Owner or TL scoped to their team)
+router.post('/import', authenticate, requireOwnerOrTL, upload.single('file'), asyncHandler(async (req, res) => {
   if (!req.file) {
     return res.status(400).json({ error: 'Please upload an Excel (.xlsx/.xls) or CSV file' });
   }
 
   const batchName = String(req.body.batch_name || req.file.originalname || `Batch-${new Date().toISOString().slice(0, 10)}`).trim();
   const autoAssignByZone = req.body.auto_assign_by_zone === 'true' || req.body.auto_assign_by_zone === true;
+  const defaultTlId = isTL(req.user) ? req.user.id : (req.body.assigned_tl_id ? Number(req.body.assigned_tl_id) : null);
 
   let rows = [];
   try {
@@ -306,7 +370,10 @@ router.post('/import', authenticate, requireAdmin, upload.single('file'), asyncH
     return res.status(400).json({ error: 'Spreadsheet is empty' });
   }
 
-  const agents = await queryAll("SELECT id, agent_code, username, assigned_zone FROM users WHERE role = 'agent' AND is_active = 1");
+  const agents = isTL(req.user)
+    ? await queryAll("SELECT id, agent_code, username, assigned_zone, tl_id FROM users WHERE role = 'agent' AND is_active = 1 AND tl_id = ?", [req.user.id])
+    : await queryAll("SELECT id, agent_code, username, assigned_zone, tl_id FROM users WHERE role = 'agent' AND is_active = 1");
+
   const agentByCode = new Map();
   for (const a of agents) {
     agentByCode.set(a.agent_code.toLowerCase(), a);
@@ -352,42 +419,53 @@ router.post('/import', authenticate, requireAdmin, upload.single('file'), asyncH
     const agentCodeRaw = pickField(norm, ['assignedagentcode', 'agentcode', 'agentid', 'agent']);
 
     let assignedAgentId = null;
+    let assignedTlId = defaultTlId;
     if (agentCodeRaw && agentByCode.has(agentCodeRaw.toLowerCase())) {
-      assignedAgentId = agentByCode.get(agentCodeRaw.toLowerCase()).id;
+      const ag = agentByCode.get(agentCodeRaw.toLowerCase());
+      assignedAgentId = ag.id;
+      if (ag.tl_id) assignedTlId = ag.tl_id;
     } else if (autoAssignByZone && areaZone) {
       const matched = agents.find(
         (a) => a.assigned_zone && (areaZone.toLowerCase().includes(a.assigned_zone.toLowerCase()) || a.assigned_zone.toLowerCase().includes(areaZone.toLowerCase()))
       );
-      if (matched) assignedAgentId = matched.id;
+      if (matched) {
+        assignedAgentId = matched.id;
+        if (matched.tl_id) assignedTlId = matched.tl_id;
+      }
     }
 
-    const existing = await queryGet('SELECT id FROM loan_cases WHERE loan_account_no = ?', [loanNo]);
+    const existing = await queryGet('SELECT id, assigned_tl_id FROM loan_cases WHERE loan_account_no = ?', [loanNo]);
     if (existing) {
+      if (isTL(req.user) && existing.assigned_tl_id && existing.assigned_tl_id !== req.user.id) {
+        skipped++;
+        continue;
+      }
       await queryRun(
         `UPDATE loan_cases SET
           borrower_name = ?, phone = ?, alt_phone = ?, address = ?, city = ?, pincode = ?, area_zone = ?,
           bank_nbfc = ?, product_type = ?, bucket_dpd = ?, dpd_days = ?, emi_amount = ?, overdue_amount = ?,
-          total_outstanding = ?, assigned_agent_id = COALESCE(?, assigned_agent_id), batch_name = ?, updated_at = CURRENT_TIMESTAMP
+          total_outstanding = ?, assigned_tl_id = COALESCE(?, assigned_tl_id), assigned_agent_id = COALESCE(?, assigned_agent_id),
+          batch_name = ?, updated_at = CURRENT_TIMESTAMP
          WHERE id = ?`,
         [
           borrowerName, phone, altPhone, address, city, pincode, areaZone,
           bankNbfc, productType, bucketDpd, dpdDays, emiAmount, overdueAmount,
-          totalOutstanding, assignedAgentId, batchName, existing.id,
+          totalOutstanding, assignedTlId, assignedAgentId, batchName, existing.id,
         ]
       );
       updated++;
     } else {
-      const status = assignedAgentId ? 'Assigned' : 'New';
+      const status = assignedAgentId || assignedTlId ? 'Assigned' : 'New';
       await queryRun(
         `INSERT INTO loan_cases (
           loan_account_no, borrower_name, phone, alt_phone, address, city, pincode, area_zone,
           bank_nbfc, product_type, bucket_dpd, dpd_days, emi_amount, overdue_amount,
-          total_outstanding, status, assigned_agent_id, batch_name
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          total_outstanding, status, assigned_tl_id, assigned_agent_id, batch_name
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [
           loanNo, borrowerName, phone, altPhone, address, city, pincode, areaZone,
           bankNbfc, productType, bucketDpd, dpdDays, emiAmount, overdueAmount,
-          totalOutstanding, status, assignedAgentId, batchName,
+          totalOutstanding, status, assignedTlId, assignedAgentId, batchName,
         ]
       );
       inserted++;
@@ -405,21 +483,30 @@ router.post('/import', authenticate, requireAdmin, upload.single('file'), asyncH
   });
 }));
 
-// POST /api/cases/bulk-assign — assign selected cases to an agent OR auto-assign by zone
-router.post('/bulk-assign', authenticate, requireAdmin, asyncHandler(async (req, res) => {
-  const { case_ids, agent_id, auto_assign_by_zone } = req.body || {};
+// POST /api/cases/bulk-assign — Owner assigns to TL or Agent; TL assigns team cases to own Agents
+router.post('/bulk-assign', authenticate, requireOwnerOrTL, asyncHandler(async (req, res) => {
+  const { case_ids, agent_id, tl_id, auto_assign_by_zone } = req.body || {};
 
   if (auto_assign_by_zone) {
-    const agents = await queryAll("SELECT id, agent_code, full_name, assigned_zone FROM users WHERE role = 'agent' AND is_active = 1 AND assigned_zone != ''");
-    const targetCases = Array.isArray(case_ids) && case_ids.length
-      ? await queryAll(
-          `SELECT id, area_zone, city, pincode FROM loan_cases WHERE id IN (${case_ids.map(() => '?').join(',')})`,
-          case_ids.map(Number)
-        )
-      : await queryAll('SELECT id, area_zone, city, pincode FROM loan_cases WHERE assigned_agent_id IS NULL');
+    const agents = isTL(req.user)
+      ? await queryAll("SELECT id, agent_code, full_name, assigned_zone, tl_id FROM users WHERE role = 'agent' AND is_active = 1 AND tl_id = ? AND assigned_zone != ''", [req.user.id])
+      : await queryAll("SELECT id, agent_code, full_name, assigned_zone, tl_id FROM users WHERE role = 'agent' AND is_active = 1 AND assigned_zone != ''");
+
+    let targetCases = [];
+    if (Array.isArray(case_ids) && case_ids.length) {
+      targetCases = await queryAll(
+        `SELECT id, area_zone, city, pincode, assigned_tl_id, assigned_agent_id FROM loan_cases WHERE id IN (${case_ids.map(() => '?').join(',')})`,
+        case_ids.map(Number)
+      );
+    } else if (isTL(req.user)) {
+      targetCases = await queryAll('SELECT id, area_zone, city, pincode, assigned_tl_id, assigned_agent_id FROM loan_cases WHERE assigned_tl_id = ? AND assigned_agent_id IS NULL', [req.user.id]);
+    } else {
+      targetCases = await queryAll('SELECT id, area_zone, city, pincode, assigned_tl_id, assigned_agent_id FROM loan_cases WHERE assigned_agent_id IS NULL');
+    }
 
     let assignedCount = 0;
     for (const c of targetCases) {
+      if (!(await canAccessCase(req.user, c))) continue;
       const haystack = `${c.area_zone} ${c.city} ${c.pincode}`.toLowerCase();
       const matched = agents.find((a) => {
         const zones = a.assigned_zone.split(',').map((z) => z.trim().toLowerCase()).filter(Boolean);
@@ -427,8 +514,8 @@ router.post('/bulk-assign', authenticate, requireAdmin, asyncHandler(async (req,
       });
       if (matched) {
         await queryRun(
-          "UPDATE loan_cases SET assigned_agent_id = ?, status = CASE WHEN status = 'New' THEN 'Assigned' ELSE status END, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
-          [matched.id, c.id]
+          "UPDATE loan_cases SET assigned_agent_id = ?, assigned_tl_id = COALESCE(?, assigned_tl_id), status = CASE WHEN status = 'New' THEN 'Assigned' ELSE status END, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+          [matched.id, matched.tl_id, c.id]
         );
         await queryRun(
           "INSERT INTO case_activities (case_id, user_id, activity_type, summary) VALUES (?, ?, 'assignment', ?)",
@@ -445,25 +532,69 @@ router.post('/bulk-assign', authenticate, requireAdmin, asyncHandler(async (req,
     return res.status(400).json({ error: 'Select at least one case' });
   }
 
-  const targetAgentId = agent_id ? Number(agent_id) : null;
-  let agentLabel = 'Unassigned';
-  if (targetAgentId) {
-    const agent = await queryGet("SELECT id, full_name, agent_code FROM users WHERE id = ? AND role = 'agent'", [targetAgentId]);
-    if (!agent) return res.status(404).json({ error: 'Target agent not found' });
-    agentLabel = `${agent.full_name} (${agent.agent_code})`;
+  const cleanIds = case_ids.map(Number).filter(Number.isFinite);
+
+  // Verify TL only touches their own team's cases
+  if (isTL(req.user)) {
+    const selectedRows = await queryAll(
+      `SELECT id, assigned_tl_id, assigned_agent_id FROM loan_cases WHERE id IN (${cleanIds.map(() => '?').join(',')})`,
+      cleanIds
+    );
+    for (const row of selectedRows) {
+      if (!(await canAccessCase(req.user, row))) {
+        return res.status(403).json({ error: 'You cannot reassign cases outside your team' });
+      }
+    }
   }
 
-  const cleanIds = case_ids.map(Number).filter(Number.isFinite);
-  const placeholders = cleanIds.map(() => '?').join(',');
+  // Assigning to a TL team (Owner only)
+  if (tl_id !== undefined && !agent_id) {
+    if (!isOwner(req.user)) {
+      return res.status(403).json({ error: 'Only Owner can transfer cases between Team Leaders' });
+    }
+    const targetTlId = tl_id ? Number(tl_id) : null;
+    let tlLabel = 'Unassigned TL';
+    if (targetTlId) {
+      const tl = await queryGet("SELECT id, full_name, agent_code FROM users WHERE id = ? AND role = 'tl'", [targetTlId]);
+      if (!tl) return res.status(404).json({ error: 'Target Team Leader not found' });
+      tlLabel = `${tl.full_name} (${tl.agent_code})`;
+    }
+    const placeholders = cleanIds.map(() => '?').join(',');
+    await queryRun(
+      `UPDATE loan_cases SET assigned_tl_id = ?, assigned_agent_id = NULL, status = CASE WHEN status = 'New' AND ? IS NOT NULL THEN 'Assigned' ELSE status END, updated_at = CURRENT_TIMESTAMP WHERE id IN (${placeholders})`,
+      [targetTlId, targetTlId, ...cleanIds]
+    );
+    for (const cid of cleanIds) {
+      await queryRun(
+        "INSERT INTO case_activities (case_id, user_id, activity_type, summary) VALUES (?, ?, 'assignment', ?)",
+        [cid, req.user.id, targetTlId ? `Assigned to Team Leader ${tlLabel}` : 'Unassigned from TL']
+      );
+    }
+    return res.json({ message: `Updated ${cleanIds.length} cases for ${tlLabel}`, count: cleanIds.length });
+  }
 
+  const targetAgentId = agent_id ? Number(agent_id) : null;
+  let targetAgentTlId = null;
+  let agentLabel = 'Unassigned';
+  if (targetAgentId) {
+    const agent = await queryGet("SELECT id, full_name, agent_code, tl_id FROM users WHERE id = ? AND role = 'agent'", [targetAgentId]);
+    if (!agent) return res.status(404).json({ error: 'Target agent not found' });
+    if (isTL(req.user) && agent.tl_id !== req.user.id) {
+      return res.status(403).json({ error: 'You can only assign cases to agents in your own team' });
+    }
+    agentLabel = `${agent.full_name} (${agent.agent_code})`;
+    targetAgentTlId = agent.tl_id || null;
+  }
+
+  const placeholders = cleanIds.map(() => '?').join(',');
   if (targetAgentId) {
     await queryRun(
-      `UPDATE loan_cases SET assigned_agent_id = ?, status = CASE WHEN status = 'New' THEN 'Assigned' ELSE status END, updated_at = CURRENT_TIMESTAMP WHERE id IN (${placeholders})`,
-      [targetAgentId, ...cleanIds]
+      `UPDATE loan_cases SET assigned_agent_id = ?, assigned_tl_id = COALESCE(?, assigned_tl_id), status = CASE WHEN status = 'New' THEN 'Assigned' ELSE status END, updated_at = CURRENT_TIMESTAMP WHERE id IN (${placeholders})`,
+      [targetAgentId, targetAgentTlId, ...cleanIds]
     );
   } else {
     await queryRun(
-      `UPDATE loan_cases SET assigned_agent_id = NULL, status = CASE WHEN status = 'Assigned' THEN 'New' ELSE status END, updated_at = CURRENT_TIMESTAMP WHERE id IN (${placeholders})`,
+      `UPDATE loan_cases SET assigned_agent_id = NULL, status = CASE WHEN status = 'Assigned' AND assigned_tl_id IS NULL THEN 'New' ELSE status END, updated_at = CURRENT_TIMESTAMP WHERE id IN (${placeholders})`,
       cleanIds
     );
   }
@@ -471,7 +602,7 @@ router.post('/bulk-assign', authenticate, requireAdmin, asyncHandler(async (req,
   for (const cid of cleanIds) {
     await queryRun(
       "INSERT INTO case_activities (case_id, user_id, activity_type, summary) VALUES (?, ?, 'assignment', ?)",
-      [cid, req.user.id, targetAgentId ? `Assigned to ${agentLabel}` : 'Unassigned by Admin']
+      [cid, req.user.id, targetAgentId ? `Assigned to ${agentLabel}` : 'Unassigned from agent']
     );
   }
 
@@ -482,8 +613,11 @@ router.post('/bulk-assign', authenticate, requireAdmin, asyncHandler(async (req,
 router.get('/:id', authenticate, asyncHandler(async (req, res) => {
   const id = Number(req.params.id);
   const loanCase = await queryGet(
-    `SELECT lc.*, u.agent_code AS assigned_agent_code, u.full_name AS assigned_agent_name, u.phone AS assigned_agent_phone
+    `SELECT lc.*,
+            tl.agent_code AS assigned_tl_code, tl.full_name AS assigned_tl_name,
+            u.agent_code AS assigned_agent_code, u.full_name AS assigned_agent_name, u.phone AS assigned_agent_phone
      FROM loan_cases lc
+     LEFT JOIN users tl ON tl.id = lc.assigned_tl_id
      LEFT JOIN users u ON u.id = lc.assigned_agent_id
      WHERE lc.id = ?`,
     [id]
@@ -492,7 +626,7 @@ router.get('/:id', authenticate, asyncHandler(async (req, res) => {
   if (!loanCase) {
     return res.status(404).json({ error: 'Case not found' });
   }
-  if (req.user.role === 'agent' && loanCase.assigned_agent_id !== req.user.id) {
+  if (!(await canAccessCase(req.user, loanCase))) {
     return res.status(403).json({ error: 'You do not have access to this case' });
   }
 
@@ -518,39 +652,72 @@ router.get('/:id', authenticate, asyncHandler(async (req, res) => {
   res.json({ case: loanCase, visits, activities });
 }));
 
-// PATCH /api/cases/:id — update case status, follow-up, notes, or assigned agent
+// PATCH /api/cases/:id — update case status, assignment, settlement, or notes
 router.patch('/:id', authenticate, asyncHandler(async (req, res) => {
   const id = Number(req.params.id);
   const existing = await queryGet('SELECT * FROM loan_cases WHERE id = ?', [id]);
   if (!existing) return res.status(404).json({ error: 'Case not found' });
 
-  if (req.user.role === 'agent' && existing.assigned_agent_id !== req.user.id) {
+  if (!(await canAccessCase(req.user, existing))) {
     return res.status(403).json({ error: 'Access denied' });
   }
 
   const b = req.body || {};
-  const nextAgentId = req.user.role === 'admin' && b.assigned_agent_id !== undefined
-    ? (b.assigned_agent_id ? Number(b.assigned_agent_id) : null)
-    : existing.assigned_agent_id;
+
+  let nextAgentId = existing.assigned_agent_id;
+  let nextTlId = existing.assigned_tl_id;
+
+  if (b.assigned_tl_id !== undefined && isOwner(req.user)) {
+    nextTlId = b.assigned_tl_id ? Number(b.assigned_tl_id) : null;
+  }
+
+  if (b.assigned_agent_id !== undefined && !isAgent(req.user)) {
+    if (b.assigned_agent_id) {
+      const ag = await queryGet("SELECT id, tl_id FROM users WHERE id = ? AND role = 'agent'", [Number(b.assigned_agent_id)]);
+      if (!ag) return res.status(400).json({ error: 'Agent not found' });
+      if (isTL(req.user) && ag.tl_id !== req.user.id) {
+        return res.status(403).json({ error: 'You can only assign to your own team agents' });
+      }
+      nextAgentId = ag.id;
+      if (ag.tl_id) nextTlId = ag.tl_id;
+    } else {
+      nextAgentId = null;
+    }
+  }
+
+  let nextSettlementStatus = existing.settlement_status || '';
+  if (b.settlement_status !== undefined) {
+    const reqSet = String(b.settlement_status);
+    if (['Approved', 'Settled'].includes(reqSet) && !isOwner(req.user)) {
+      return res.status(403).json({ error: 'Only Company Owner can approve or finalize settlements' });
+    }
+    nextSettlementStatus = reqSet;
+  }
 
   const nextStatus = b.status !== undefined ? String(b.status) : existing.status;
 
   await queryRun(
     `UPDATE loan_cases SET
       status = ?,
+      assigned_tl_id = ?,
       assigned_agent_id = ?,
       next_followup_date = ?,
       ptp_date = ?,
       ptp_amount = ?,
+      settlement_amount = ?,
+      settlement_status = ?,
       notes = ?,
       updated_at = CURRENT_TIMESTAMP
      WHERE id = ?`,
     [
       nextStatus,
+      nextTlId,
       nextAgentId,
       b.next_followup_date !== undefined ? (b.next_followup_date || null) : existing.next_followup_date,
       b.ptp_date !== undefined ? (b.ptp_date || null) : existing.ptp_date,
       b.ptp_amount !== undefined ? (b.ptp_amount ? Number(b.ptp_amount) : null) : existing.ptp_amount,
+      b.settlement_amount !== undefined ? (b.settlement_amount ? Number(b.settlement_amount) : null) : existing.settlement_amount,
+      nextSettlementStatus,
       b.notes !== undefined ? String(b.notes) : existing.notes,
       id,
     ]
@@ -561,6 +728,13 @@ router.patch('/:id', authenticate, asyncHandler(async (req, res) => {
       `INSERT INTO case_activities (case_id, user_id, activity_type, summary)
        VALUES (?, ?, 'status_change', ?)`,
       [id, req.user.id, `Status changed from ${existing.status} to ${nextStatus}`]
+    );
+  }
+  if (b.settlement_status !== undefined && nextSettlementStatus !== (existing.settlement_status || '')) {
+    await queryRun(
+      `INSERT INTO case_activities (case_id, user_id, activity_type, summary)
+       VALUES (?, ?, 'note', ?)`,
+      [id, req.user.id, `Settlement ${nextSettlementStatus}${b.settlement_amount ? ` (₹${b.settlement_amount})` : ''}`]
     );
   }
 
@@ -574,7 +748,7 @@ router.post('/:id/activities', authenticate, asyncHandler(async (req, res) => {
   const existing = await queryGet('SELECT * FROM loan_cases WHERE id = ?', [id]);
   if (!existing) return res.status(404).json({ error: 'Case not found' });
 
-  if (req.user.role === 'agent' && existing.assigned_agent_id !== req.user.id) {
+  if (!(await canAccessCase(req.user, existing))) {
     return res.status(403).json({ error: 'Access denied' });
   }
 

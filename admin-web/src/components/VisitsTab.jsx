@@ -2,13 +2,16 @@ import React, { useEffect, useState } from 'react';
 import { MapPin, Camera, RefreshCw, X } from 'lucide-react';
 import { apiRequest, formatCurrency, formatDateTime } from '../api';
 
-export default function VisitsTab() {
+export default function VisitsTab({ user }) {
   const [visits, setVisits] = useState([]);
   const [agents, setAgents] = useState([]);
-  const [filters, setFilters] = useState({ agent_id: '', visit_status: '', date_from: '', date_to: '', has_photo: '' });
+  const [tls, setTls] = useState([]);
+  const [filters, setFilters] = useState({ tl_id: '', agent_id: '', visit_status: '', date_from: '', date_to: '', has_photo: '' });
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [selectedVisit, setSelectedVisit] = useState(null);
+
+  const isOwner = user.role === 'admin' || user.role === 'owner';
 
   async function loadVisits() {
     setLoading(true);
@@ -23,7 +26,8 @@ export default function VisitsTab() {
         apiRequest('/api/agents'),
       ]);
       setVisits(visitsRes.visits);
-      setAgents(agentsRes.agents);
+      setAgents(agentsRes.agents || []);
+      setTls(agentsRes.tls || []);
     } catch (err) {
       setError(err.message);
     } finally {
@@ -39,6 +43,12 @@ export default function VisitsTab() {
     <div>
       <div className="card" style={{ marginBottom: 14 }}>
         <div className="filter-bar" style={{ marginBottom: 0 }}>
+          {isOwner && (
+            <select className="select" value={filters.tl_id} onChange={(e) => setFilters({ ...filters, tl_id: e.target.value })}>
+              <option value="">All Team Leaders</option>
+              {tls.map((t) => <option key={t.id} value={t.id}>{t.full_name} ({t.agent_code})</option>)}
+            </select>
+          )}
           <select className="select" value={filters.agent_id} onChange={(e) => setFilters({ ...filters, agent_id: e.target.value })}>
             <option value="">All Agents</option>
             {agents.map((a) => <option key={a.id} value={a.id}>{a.full_name} ({a.agent_code})</option>)}
@@ -76,7 +86,7 @@ export default function VisitsTab() {
                 <th>Timestamp</th>
                 <th>Agent</th>
                 <th>Borrower & Loan No</th>
-                <th>Disposition & Collection</th>
+                <th>Disposition & Receipt</th>
                 <th>GPS Location</th>
                 <th>Remarks</th>
               </tr>
@@ -113,8 +123,11 @@ export default function VisitsTab() {
                     <span className="badge badge-blue">{v.visit_status}</span>
                     {v.collected_amount > 0 && (
                       <div style={{ fontSize: 12, color: 'var(--success)', fontWeight: 700, marginTop: 2 }}>
-                        +{formatCurrency(v.collected_amount)}
+                        +{formatCurrency(v.collected_amount)} ({v.payment_mode || 'Cash'})
                       </div>
+                    )}
+                    {v.receipt_no && (
+                      <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>Receipt: <code>{v.receipt_no}</code></div>
                     )}
                     {v.ptp_date && (
                       <div style={{ fontSize: 11, color: 'var(--warning)' }}>PTP: {v.ptp_date}</div>
@@ -166,7 +179,7 @@ export default function VisitsTab() {
             <div className="form-grid" style={{ fontSize: 13 }}>
               <div><strong>Visited At:</strong> {formatDateTime(selectedVisit.visited_at)}</div>
               <div><strong>Status:</strong> {selectedVisit.visit_status}</div>
-              <div><strong>Collected:</strong> {formatCurrency(selectedVisit.collected_amount)}</div>
+              <div><strong>Collected:</strong> {formatCurrency(selectedVisit.collected_amount)} {selectedVisit.receipt_no ? `(${selectedVisit.receipt_no})` : ''}</div>
               <div><strong>PTP:</strong> {selectedVisit.ptp_date || '—'}</div>
               <div style={{ gridColumn: '1 / -1' }}>
                 <strong>GPS Coordinates:</strong>{' '}

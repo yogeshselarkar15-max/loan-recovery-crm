@@ -16,14 +16,6 @@ import LiveTrackingTab from './components/LiveTrackingTab';
 import VisitsTab from './components/VisitsTab';
 import AgentsTab from './components/AgentsTab';
 
-const NAV_ITEMS = [
-  { id: 'dashboard', label: 'CRM Dashboard', icon: LayoutDashboard },
-  { id: 'cases', label: 'Loan Data & Segregation', icon: FolderKanban },
-  { id: 'tracking', label: 'Live Agent Map', icon: MapPinned },
-  { id: 'visits', label: 'Visit Photos & Logs', icon: Camera },
-  { id: 'agents', label: 'Agent IDs & Access', icon: Users },
-];
-
 export default function App() {
   const [user, setUser] = useState(() => (getToken() ? getStoredUser() : null));
   const [activeTab, setActiveTab] = useState('dashboard');
@@ -37,7 +29,17 @@ export default function App() {
     return <LoginPage onLogin={setUser} />;
   }
 
-  const currentNav = NAV_ITEMS.find((n) => n.id === activeTab) || NAV_ITEMS[0];
+  const isOwner = user.role === 'admin' || user.role === 'owner';
+
+  const navItems = [
+    { id: 'dashboard', label: isOwner ? 'Owner LOS Dashboard' : 'TL Team Dashboard', icon: LayoutDashboard },
+    { id: 'cases', label: 'Loan Data & Segregation', icon: FolderKanban },
+    { id: 'tracking', label: 'Live Agent Map', icon: MapPinned },
+    { id: 'visits', label: 'Visit Photos & Receipts', icon: Camera },
+    { id: 'agents', label: isOwner ? 'TLs & Agents (IDs)' : 'My Team Agents', icon: Users },
+  ];
+
+  const currentNav = navItems.find((n) => n.id === activeTab) || navItems[0];
 
   return (
     <div className="layout">
@@ -48,12 +50,12 @@ export default function App() {
           </div>
           <div>
             <div className="brand-title">RecoverTrack</div>
-            <div className="brand-sub">Loan Recovery CRM</div>
+            <div className="brand-sub">{isOwner ? 'Owner LOS Portal' : 'Team Leader Portal'}</div>
           </div>
         </div>
 
         <nav style={{ flex: 1 }}>
-          {NAV_ITEMS.map((item) => {
+          {navItems.map((item) => {
             const Icon = item.icon;
             return (
               <button
@@ -70,7 +72,9 @@ export default function App() {
 
         <div className="sidebar-footer">
           <div style={{ color: '#fff', fontWeight: 600 }}>{user.full_name}</div>
-          <div style={{ color: '#94a3b8', marginBottom: 10 }}>{user.agent_code} · Admin</div>
+          <div style={{ color: '#94a3b8', marginBottom: 10 }}>
+            {user.agent_code} · {isOwner ? 'Company Owner' : 'Team Leader'}
+          </div>
           <button className="nav-btn" style={{ padding: '8px 10px', color: '#fca5a5' }} onClick={handleLogout}>
             <LogOut size={16} />
             <span>Sign Out</span>
@@ -81,17 +85,19 @@ export default function App() {
       <div className="main-area">
         <header className="topbar">
           <h1>{currentNav.label}</h1>
-          <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>
-            Connected to Live Recovery Backend
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+            <span className={`badge ${isOwner ? 'badge-blue' : 'badge-amber'}`}>
+              {isOwner ? 'OWNER ACCESS (ALL TEAMS)' : `TL ACCESS (${user.agent_code})`}
+            </span>
           </div>
         </header>
 
         <main className="content">
-          {activeTab === 'dashboard' && <DashboardTab onNavigate={setActiveTab} />}
-          {activeTab === 'cases' && <CasesTab />}
-          {activeTab === 'tracking' && <LiveTrackingTab />}
-          {activeTab === 'visits' && <VisitsTab />}
-          {activeTab === 'agents' && <AgentsTab />}
+          {activeTab === 'dashboard' && <DashboardTab user={user} onNavigate={setActiveTab} />}
+          {activeTab === 'cases' && <CasesTab user={user} />}
+          {activeTab === 'tracking' && <LiveTrackingTab user={user} />}
+          {activeTab === 'visits' && <VisitsTab user={user} />}
+          {activeTab === 'agents' && <AgentsTab user={user} />}
         </main>
       </div>
     </div>

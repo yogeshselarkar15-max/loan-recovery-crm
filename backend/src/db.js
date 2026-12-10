@@ -75,6 +75,13 @@ async function queryInsert(sql, params = []) {
   return { lastInsertRowid: Number(info.lastInsertRowid) };
 }
 
+function sqliteEnsureColumn(table, col, definition) {
+  const cols = sqliteDb.prepare(`PRAGMA table_info(${table})`).all();
+  if (!cols.some((c) => c.name === col)) {
+    sqliteDb.exec(`ALTER TABLE ${table} ADD COLUMN ${col} ${definition}`);
+  }
+}
+
 async function initSqliteSchema() {
   sqliteDb.exec(`
     CREATE TABLE IF NOT EXISTS users (
@@ -85,8 +92,10 @@ async function initSqliteSchema() {
       full_name TEXT NOT NULL,
       phone TEXT DEFAULT '',
       email TEXT DEFAULT '',
-      role TEXT NOT NULL CHECK(role IN ('admin', 'agent')),
+      role TEXT NOT NULL CHECK(role IN ('admin', 'owner', 'tl', 'agent')),
       assigned_zone TEXT DEFAULT '',
+      tl_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+      monthly_target REAL NOT NULL DEFAULT 0,
       is_active INTEGER NOT NULL DEFAULT 1,
       created_at TEXT NOT NULL DEFAULT (datetime('now')),
       updated_at TEXT NOT NULL DEFAULT (datetime('now'))
@@ -111,11 +120,14 @@ async function initSqliteSchema() {
       total_outstanding REAL NOT NULL DEFAULT 0,
       total_collected REAL NOT NULL DEFAULT 0,
       status TEXT NOT NULL DEFAULT 'New',
+      assigned_tl_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
       assigned_agent_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
       last_visit_at TEXT DEFAULT NULL,
       next_followup_date TEXT DEFAULT NULL,
       ptp_date TEXT DEFAULT NULL,
       ptp_amount REAL DEFAULT NULL,
+      settlement_amount REAL DEFAULT NULL,
+      settlement_status TEXT DEFAULT '',
       batch_name TEXT DEFAULT '',
       notes TEXT DEFAULT '',
       created_at TEXT NOT NULL DEFAULT (datetime('now')),
@@ -136,6 +148,7 @@ async function initSqliteSchema() {
       ptp_amount REAL DEFAULT NULL,
       collected_amount REAL NOT NULL DEFAULT 0,
       payment_mode TEXT DEFAULT '',
+      receipt_no TEXT DEFAULT '',
       remarks TEXT DEFAULT '',
       next_followup_date TEXT DEFAULT NULL,
       visited_at TEXT NOT NULL DEFAULT (datetime('now'))
@@ -171,7 +184,47 @@ async function initSqliteSchema() {
       is_on_duty INTEGER NOT NULL DEFAULT 0,
       last_ping_at TEXT NOT NULL DEFAULT (datetime('now'))
     );
+  `);
 
+  // Upgrade legacy SQLite users CHECK constraint if created before TL role existed
+  const usersMeta = sqliteDb.prepare("SELECT sql FROM sqlite_master WHERE type='table' AND name='users'").get();
+  if (usersMeta && usersMeta.sql && !usersMeta.sql.includes("'tl'")) {
+    sqliteDb.exec('PRAGMA foreign_keys = OFF;');
+    sqliteDb.exec(`
+      CREATE TABLE users_new (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        agent_code TEXT NOT NULL UNIQUE,
+        username TEXT NOT NULL UNIQUE,
+        password_hash TEXT NOT NULL,
+        full_name TEXT NOT NULL,
+        phone TEXT DEFAULT '',
+        email TEXT DEFAULT '',
+        role TEXT NOT NULL CHECK(role IN ('admin', 'owner', 'tl', 'agent')),
+        assigned_zone TEXT DEFAULT '',
+        tl_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+        monthly_target REAL NOT NULL DEFAULT 0,
+        is_active INTEGER NOT NULL DEFAULT 1,
+        created_at TEXT NOT NULL DEFAULT (datetime('now')),
+        updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+      );
+      INSERT INTO users_new (id, agent_code, username, password_hash, full_name, phone, email, role, assigned_zone, is_active, created_at, updated_at)
+      SELECT id, agent_code, username, password_hash, full_name, phone, email, role, assigned_zone, is_active, created_at, updated_at FROM users;
+      DROP TABLE users;
+      ALTER TABLE users_new RENAME TO users;
+    `);
+    sqliteDb.exec('PRAGMA foreign_keys = ON;');
+  }
+
+  sqliteEnsureColumn('users', 'tl_id', 'INTEGER REFERENCES users(id) ON DELETE SET NULL');
+  sqliteEnsureColumn('users', 'monthly_target', 'REAL NOT NULL DEFAULT 0');
+  sqliteEnsureColumn('loan_cases', 'assigned_tl_id', 'INTEGER REFERENCES users(id) ON DELETE SET NULL');
+  sqliteEnsureColumn('loan_cases', 'settlement_amount', 'REAL DEFAULT NULL');
+  sqliteEnsureColumn('loan_cases', 'settlement_status', "TEXT DEFAULT ''");
+  sqliteEnsureColumn('visits', 'receipt_no', "TEXT DEFAULT ''");
+
+  sqliteDb.exec(`
+    CREATE INDEX IF NOT EXISTS idx_users_tl ON users(tl_id);
+    CREATE INDEX IF NOT EXISTS idx_cases_tl ON loan_cases(assigned_tl_id);
     CREATE INDEX IF NOT EXISTS idx_cases_agent ON loan_cases(assigned_agent_id);
     CREATE INDEX IF NOT EXISTS idx_cases_bank ON loan_cases(bank_nbfc);
     CREATE INDEX IF NOT EXISTS idx_cases_bucket ON loan_cases(bucket_dpd);
@@ -193,8 +246,10 @@ async function initPgSchema() {
       full_name TEXT NOT NULL,
       phone TEXT DEFAULT '',
       email TEXT DEFAULT '',
-      role TEXT NOT NULL CHECK(role IN ('admin', 'agent')),
+      role TEXT NOT NULL CHECK(role IN ('admin', 'owner', 'tl', 'agent')),
       assigned_zone TEXT DEFAULT '',
+      tl_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+      monthly_target DOUBLE PRECISION NOT NULL DEFAULT 0,
       is_active INTEGER NOT NULL DEFAULT 1,
       created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
       updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
@@ -219,11 +274,14 @@ async function initPgSchema() {
       total_outstanding DOUBLE PRECISION NOT NULL DEFAULT 0,
       total_collected DOUBLE PRECISION NOT NULL DEFAULT 0,
       status TEXT NOT NULL DEFAULT 'New',
+      assigned_tl_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
       assigned_agent_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
       last_visit_at TIMESTAMPTZ DEFAULT NULL,
       next_followup_date TEXT DEFAULT NULL,
       ptp_date TEXT DEFAULT NULL,
       ptp_amount DOUBLE PRECISION DEFAULT NULL,
+      settlement_amount DOUBLE PRECISION DEFAULT NULL,
+      settlement_status TEXT DEFAULT '',
       batch_name TEXT DEFAULT '',
       notes TEXT DEFAULT '',
       created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
@@ -244,6 +302,7 @@ async function initPgSchema() {
       ptp_amount DOUBLE PRECISION DEFAULT NULL,
       collected_amount DOUBLE PRECISION NOT NULL DEFAULT 0,
       payment_mode TEXT DEFAULT '',
+      receipt_no TEXT DEFAULT '',
       remarks TEXT DEFAULT '',
       next_followup_date TEXT DEFAULT NULL,
       visited_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
@@ -279,7 +338,21 @@ async function initPgSchema() {
       is_on_duty INTEGER NOT NULL DEFAULT 0,
       last_ping_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
     );
+  `);
 
+  // Safe migrations for existing Supabase PostgreSQL databases
+  await pgPool.query(`
+    ALTER TABLE users DROP CONSTRAINT IF EXISTS users_role_check;
+    ALTER TABLE users ADD CONSTRAINT users_role_check CHECK (role IN ('admin', 'owner', 'tl', 'agent'));
+    ALTER TABLE users ADD COLUMN IF NOT EXISTS tl_id INTEGER REFERENCES users(id) ON DELETE SET NULL;
+    ALTER TABLE users ADD COLUMN IF NOT EXISTS monthly_target DOUBLE PRECISION NOT NULL DEFAULT 0;
+    ALTER TABLE loan_cases ADD COLUMN IF NOT EXISTS assigned_tl_id INTEGER REFERENCES users(id) ON DELETE SET NULL;
+    ALTER TABLE loan_cases ADD COLUMN IF NOT EXISTS settlement_amount DOUBLE PRECISION DEFAULT NULL;
+    ALTER TABLE loan_cases ADD COLUMN IF NOT EXISTS settlement_status TEXT DEFAULT '';
+    ALTER TABLE visits ADD COLUMN IF NOT EXISTS receipt_no TEXT DEFAULT '';
+
+    CREATE INDEX IF NOT EXISTS idx_users_tl ON users(tl_id);
+    CREATE INDEX IF NOT EXISTS idx_cases_tl ON loan_cases(assigned_tl_id);
     CREATE INDEX IF NOT EXISTS idx_cases_agent ON loan_cases(assigned_agent_id);
     CREATE INDEX IF NOT EXISTS idx_cases_bank ON loan_cases(bank_nbfc);
     CREATE INDEX IF NOT EXISTS idx_cases_bucket ON loan_cases(bucket_dpd);
@@ -292,15 +365,15 @@ async function initPgSchema() {
 }
 
 async function seedDefaultAdmin() {
-  const existingAdmin = await queryGet("SELECT id FROM users WHERE role = 'admin' LIMIT 1");
+  const existingAdmin = await queryGet("SELECT id FROM users WHERE role IN ('admin', 'owner') LIMIT 1");
   if (!existingAdmin) {
     const username = process.env.ADMIN_USERNAME || 'admin';
     const password = process.env.ADMIN_PASSWORD || 'Admin@123';
-    const fullName = process.env.ADMIN_NAME || 'Company Admin';
+    const fullName = process.env.ADMIN_NAME || 'Company Owner';
     await queryInsert(
       `INSERT INTO users (agent_code, username, password_hash, full_name, phone, email, role, assigned_zone, is_active)
        VALUES (?, ?, ?, ?, ?, ?, 'admin', 'ALL', 1)`,
-      ['ADMIN01', username, hashPassword(password), fullName, '', '']
+      ['OWNER01', username, hashPassword(password), fullName, '', '']
     );
   }
 }

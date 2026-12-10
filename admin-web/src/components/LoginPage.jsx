@@ -17,8 +17,8 @@ export default function LoginPage({ onLogin }) {
         method: 'POST',
         body: { username, password },
       });
-      if (data.user.role !== 'admin') {
-        throw new Error('This portal is for Company Admin only. Agents should use the Agent Mobile App.');
+      if (!['admin', 'owner', 'tl'].includes(data.user.role)) {
+        throw new Error('Field Agents should sign in using the RecoverTrack Agent Android App.');
       }
       saveAuth(data.token, data.user);
       onLogin(data.user);
@@ -37,9 +37,9 @@ export default function LoginPage({ onLogin }) {
             <ShieldCheck size={24} />
           </div>
           <div>
-            <h2 style={{ margin: 0, fontSize: 20 }}>RecoverTrack CRM</h2>
+            <h2 style={{ margin: 0, fontSize: 20 }}>RecoverTrack LOS & CRM</h2>
             <p style={{ margin: 0, fontSize: 13, color: '#64748b' }}>
-              Loan Recovery & Field Tracking Admin Portal
+              Owner & Team Leader (TL) Web Portal
             </p>
           </div>
         </div>
@@ -48,12 +48,12 @@ export default function LoginPage({ onLogin }) {
 
         <form onSubmit={handleSubmit}>
           <div className="form-field" style={{ marginBottom: 14 }}>
-            <label>Admin Username / ID</label>
+            <label>Owner / TL ID or Username</label>
             <input
               className="input"
               value={username}
               onChange={(e) => setUsername(e.target.value)}
-              placeholder="admin"
+              placeholder="e.g., admin or TL001"
               required
             />
           </div>
@@ -64,17 +64,17 @@ export default function LoginPage({ onLogin }) {
               type="password"
               value={password}
               onChange={(e) => setPassword(e.target.value)}
-              placeholder="Enter password (default: Admin@123)"
+              placeholder="Enter your password"
               required
             />
           </div>
           <button className="btn btn-primary" style={{ width: '100%', justifyContent: 'center', padding: 11 }} disabled={loading}>
-            {loading ? 'Signing in...' : 'Sign In to Admin Portal'}
+            {loading ? 'Signing in...' : 'Sign In to Portal'}
           </button>
         </form>
 
         <div style={{ marginTop: 16, fontSize: 12, color: '#64748b', textAlign: 'center' }}>
-          Default Admin: <code>admin</code> / <code>Admin@123</code>
+          Owner & TL access here · Field Agents use Android APK
         </div>
       </div>
     </div>

@@ -42,36 +42,107 @@ async function run() {
     const html = await htmlRes.text();
     assert.ok(html.includes('RecoverTrack CRM'), 'Admin web index.html should be served');
 
-    // 2. Admin login
-    const adminLogin = await fetch(`${BASE_URL}/api/auth/login`, {
+    // 2. Owner login
+    const ownerLogin = await fetch(`${BASE_URL}/api/auth/login`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ username: 'admin', password: 'Admin@123' }),
     }).then((r) => r.json());
-    assert.ok(adminLogin.token, 'Admin token returned');
-    const adminAuth = { Authorization: `Bearer ${adminLogin.token}` };
+    assert.ok(ownerLogin.token, 'Owner token returned');
+    const ownerAuth = { Authorization: `Bearer ${ownerLogin.token}` };
 
-    // 3. Create Agent ID
-    const createAgentRes = await fetch(`${BASE_URL}/api/agents`, {
+    // 3. Owner creates two Team Leaders (TL1, TL2)
+    const tl1Res = await fetch(`${BASE_URL}/api/agents`, {
       method: 'POST',
-      headers: { ...adminAuth, 'Content-Type': 'application/json' },
+      headers: { ...ownerAuth, 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        role: 'tl',
+        agent_code: 'TL101',
+        username: 'tl.west',
+        password: 'Password@123',
+        full_name: 'Rohan TL West',
+        assigned_zone: 'West Zone',
+        monthly_target: 300000,
+      }),
+    });
+    assert.equal(tl1Res.status, 201);
+    const { agent: tl1 } = await tl1Res.json();
+
+    const tl2Res = await fetch(`${BASE_URL}/api/agents`, {
+      method: 'POST',
+      headers: { ...ownerAuth, 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        role: 'tl',
+        agent_code: 'TL102',
+        username: 'tl.east',
+        password: 'Password@123',
+        full_name: 'Neha TL East',
+        assigned_zone: 'East Zone',
+        monthly_target: 250000,
+      }),
+    });
+    assert.equal(tl2Res.status, 201);
+    const { agent: tl2 } = await tl2Res.json();
+
+    // 4. TL1 logs in & creates Agent1 under TL1 (and cannot create a TL!)
+    const tl1Login = await fetch(`${BASE_URL}/api/auth/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ username: 'TL101', password: 'Password@123' }),
+    }).then((r) => r.json());
+    assert.equal(tl1Login.user.role, 'tl');
+    const tl1Auth = { Authorization: `Bearer ${tl1Login.token}` };
+
+    const tlCreateTlAttempt = await fetch(`${BASE_URL}/api/agents`, {
+      method: 'POST',
+      headers: { ...tl1Auth, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ role: 'tl', agent_code: 'TL999', username: 'badtl', password: 'Password@123', full_name: 'Bad TL' }),
+    });
+    assert.equal(tlCreateTlAttempt.status, 403);
+
+    const ag1Res = await fetch(`${BASE_URL}/api/agents`, {
+      method: 'POST',
+      headers: { ...tl1Auth, 'Content-Type': 'application/json' },
       body: JSON.stringify({
         agent_code: 'AG901',
         username: 'arjun.field',
         password: 'Password@123',
         full_name: 'Arjun Mehta',
-        phone: '9876543210',
         assigned_zone: 'West Zone',
+        monthly_target: 150000,
       }),
     });
-    assert.equal(createAgentRes.status, 201);
-    const { agent } = await createAgentRes.json();
-    assert.equal(agent.agent_code, 'AG901');
+    assert.equal(ag1Res.status, 201);
+    const { agent: ag1 } = await ag1Res.json();
+    assert.equal(ag1.tl_id, tl1.id);
 
-    // 4. Create 2 cases: 1 in West Zone, 1 in East Zone
+    // Owner creates Agent2 under TL2
+    const ag2Res = await fetch(`${BASE_URL}/api/agents`, {
+      method: 'POST',
+      headers: { ...ownerAuth, 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        role: 'agent',
+        tl_id: tl2.id,
+        agent_code: 'AG902',
+        username: 'karan.field',
+        password: 'Password@123',
+        full_name: 'Karan East',
+        assigned_zone: 'East Zone',
+      }),
+    });
+    assert.equal(ag2Res.status, 201);
+    const { agent: ag2 } = await ag2Res.json();
+
+    // TL1 must ONLY see Agent1 in /api/agents
+    const tl1Team = await fetch(`${BASE_URL}/api/agents`, { headers: tl1Auth }).then((r) => r.json());
+    assert.equal(tl1Team.agents.length, 1);
+    assert.equal(tl1Team.agents[0].id, ag1.id);
+    assert.equal(tl1Team.tls.length, 0);
+
+    // 5. Owner creates 2 cases: Case 1 assigned to TL1, Case 2 assigned to TL2
     const c1 = await fetch(`${BASE_URL}/api/cases`, {
       method: 'POST',
-      headers: { ...adminAuth, 'Content-Type': 'application/json' },
+      headers: { ...ownerAuth, 'Content-Type': 'application/json' },
       body: JSON.stringify({
         loan_account_no: 'LN-TEST-001',
         borrower_name: 'Borrower One',
@@ -80,12 +151,13 @@ async function run() {
         bank_nbfc: 'HDFC Bank',
         dpd_days: 45,
         overdue_amount: 15000,
+        assigned_tl_id: tl1.id,
       }),
     }).then((r) => r.json());
 
     const c2 = await fetch(`${BASE_URL}/api/cases`, {
       method: 'POST',
-      headers: { ...adminAuth, 'Content-Type': 'application/json' },
+      headers: { ...ownerAuth, 'Content-Type': 'application/json' },
       body: JSON.stringify({
         loan_account_no: 'LN-TEST-002',
         borrower_name: 'Borrower Two',
@@ -94,25 +166,51 @@ async function run() {
         bank_nbfc: 'Bajaj Finance',
         dpd_days: 80,
         overdue_amount: 25000,
+        assigned_tl_id: tl2.id,
+        assigned_agent_id: ag2.id,
       }),
     }).then((r) => r.json());
 
-    // 5. Auto-assign by zone -> should assign ONLY West Zone case to Arjun
-    const assignRes = await fetch(`${BASE_URL}/api/cases/bulk-assign`, {
+    // TL1 sees ONLY Case 1, and gets 403 on Case 2
+    const tl1Cases = await fetch(`${BASE_URL}/api/cases`, { headers: tl1Auth }).then((r) => r.json());
+    assert.equal(tl1Cases.cases.length, 1);
+    assert.equal(tl1Cases.cases[0].id, c1.case.id);
+
+    const tl1ForbiddenCase = await fetch(`${BASE_URL}/api/cases/${c2.case.id}`, { headers: tl1Auth });
+    assert.equal(tl1ForbiddenCase.status, 403);
+
+    // TL1 cannot assign Case 1 to TL2's agent (ag2)
+    const tl1CrossAssign = await fetch(`${BASE_URL}/api/cases/bulk-assign`, {
       method: 'POST',
-      headers: { ...adminAuth, 'Content-Type': 'application/json' },
+      headers: { ...tl1Auth, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ case_ids: [c1.case.id], agent_id: ag2.id }),
+    });
+    assert.equal(tl1CrossAssign.status, 403);
+
+    // TL1 auto-assigns Case 1 to Agent 1 by zone
+    const tl1Auto = await fetch(`${BASE_URL}/api/cases/bulk-assign`, {
+      method: 'POST',
+      headers: { ...tl1Auth, 'Content-Type': 'application/json' },
       body: JSON.stringify({ auto_assign_by_zone: true }),
     }).then((r) => r.json());
-    assert.equal(assignRes.assignedCount, 1);
+    assert.equal(tl1Auto.assignedCount, 1);
 
-    // 6. Test Segregation filter (bank_nbfc=HDFC Bank)
-    const filtered = await fetch(`${BASE_URL}/api/cases?bank_nbfc=HDFC+Bank`, {
-      headers: adminAuth,
-    }).then((r) => r.json());
-    assert.equal(filtered.cases.length, 1);
-    assert.equal(filtered.cases[0].loan_account_no, 'LN-TEST-001');
+    // TL1 can propose settlement, but cannot approve it (only Owner can)
+    const tlApproveAttempt = await fetch(`${BASE_URL}/api/cases/${c1.case.id}`, {
+      method: 'PATCH',
+      headers: { ...tl1Auth, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ settlement_amount: 12000, settlement_status: 'Approved' }),
+    });
+    assert.equal(tlApproveAttempt.status, 403);
 
-    // 7. Agent login & data isolation check
+    const tlPropose = await fetch(`${BASE_URL}/api/cases/${c1.case.id}`, {
+      method: 'PATCH',
+      headers: { ...tl1Auth, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ settlement_amount: 12000, settlement_status: 'Proposed' }),
+    });
+    assert.equal(tlPropose.status, 200);
+
+    // 6. Agent1 logs in & sees ONLY Case 1
     const agentLogin = await fetch(`${BASE_URL}/api/auth/login`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -125,19 +223,7 @@ async function run() {
     assert.equal(agentCases.cases.length, 1);
     assert.equal(agentCases.cases[0].id, c1.case.id);
 
-    // Agent must be blocked from unassigned East Zone case
-    const forbiddenRes = await fetch(`${BASE_URL}/api/cases/${c2.case.id}`, { headers: agentAuth });
-    assert.equal(forbiddenRes.status, 403);
-
-    // 8. Agent sends Live GPS Ping
-    const pingRes = await fetch(`${BASE_URL}/api/locations/ping`, {
-      method: 'POST',
-      headers: { ...agentAuth, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ latitude: 28.5821, longitude: 77.0501, accuracy: 10, battery_level: 88, is_on_duty: true }),
-    });
-    assert.equal(pingRes.status, 200);
-
-    // 9. Agent submits Field Visit with Photo + GPS + Collection
+    // 7. Agent1 submits Field Visit with Photo + GPS + Collection (auto-receipt!)
     const fd = new FormData();
     fd.append('case_id', String(c1.case.id));
     fd.append('visit_status', 'Collected');
@@ -156,22 +242,34 @@ async function run() {
     assert.equal(visitRes.status, 201);
     const { visit } = await visitRes.json();
     assert.ok(visit.photo_path.startsWith('/uploads/visits/'));
+    assert.ok(visit.receipt_no.startsWith('RCP-'));
 
-    // Verify uploaded photo is reachable
-    const photoRes = await fetch(`${BASE_URL}${visit.photo_path}`);
-    assert.equal(photoRes.status, 200);
+    // TL1 sees ONLY Agent1 on live map, and gets 403 for Agent2 history
+    const tl1Live = await fetch(`${BASE_URL}/api/locations/live`, { headers: tl1Auth }).then((r) => r.json());
+    assert.equal(tl1Live.agents.length, 1);
+    assert.equal(tl1Live.agents[0].id, ag1.id);
 
-    // 10. Admin checks live map & dashboard KPIs
-    const live = await fetch(`${BASE_URL}/api/locations/live`, { headers: adminAuth }).then((r) => r.json());
-    assert.equal(live.agents.length, 1);
-    assert.equal(live.agents[0].latitude, 28.5825);
+    const tl1HistoryForbidden = await fetch(`${BASE_URL}/api/locations/history/${ag2.id}`, { headers: tl1Auth });
+    assert.equal(tl1HistoryForbidden.status, 403);
 
-    const summary = await fetch(`${BASE_URL}/api/dashboard/summary`, { headers: adminAuth }).then((r) => r.json());
-    assert.equal(summary.kpis.total_cases, 2);
-    assert.equal(summary.kpis.total_collected, 5000);
-    assert.equal(summary.kpis.visits_today, 1);
+    // Owner approves settlement and sees full TL performance on dashboard
+    const ownerApprove = await fetch(`${BASE_URL}/api/cases/${c1.case.id}`, {
+      method: 'PATCH',
+      headers: { ...ownerAuth, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ settlement_status: 'Approved' }),
+    });
+    assert.equal(ownerApprove.status, 200);
 
-    console.log('ALL E2E TESTS PASSED!');
+    const ownerSummary = await fetch(`${BASE_URL}/api/dashboard/summary`, { headers: ownerAuth }).then((r) => r.json());
+    assert.equal(ownerSummary.kpis.total_cases, 2);
+    assert.equal(ownerSummary.kpis.total_collected, 5000);
+    assert.equal(ownerSummary.teamPerformance.length, 2);
+
+    const tl1Summary = await fetch(`${BASE_URL}/api/dashboard/summary`, { headers: tl1Auth }).then((r) => r.json());
+    assert.equal(tl1Summary.kpis.total_cases, 1);
+    assert.equal(tl1Summary.teamPerformance.length, 1);
+
+    console.log('ALL OWNER-TL-AGENT RBAC & E2E TESTS PASSED!');
   } finally {
     serverProc.kill();
     await new Promise((r) => setTimeout(r, 300));

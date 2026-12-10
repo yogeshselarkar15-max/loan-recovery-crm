@@ -10,6 +10,7 @@ import {
   MapPin,
   FileSpreadsheet,
   MessageSquarePlus,
+  BadgeIndianRupee,
 } from 'lucide-react';
 import { apiRequest, downloadWithAuth, formatCurrency, formatDateTime } from '../api';
 
@@ -26,9 +27,12 @@ const STATUS_BADGES = {
   Refused: 'badge-red',
 };
 
-export default function CasesTab() {
+export default function CasesTab({ user }) {
+  const isOwner = user.role === 'admin' || user.role === 'owner';
+
   const [cases, setCases] = useState([]);
   const [agents, setAgents] = useState([]);
+  const [tls, setTls] = useState([]);
   const [filtersMeta, setFiltersMeta] = useState({ banks: [], buckets: [], zones: [], statuses: [] });
   const [summary, setSummary] = useState({ total_cases: 0, total_overdue: 0, total_collected: 0 });
 
@@ -38,11 +42,14 @@ export default function CasesTab() {
     bucket_dpd: '',
     area_zone: '',
     status: '',
+    assigned_tl_id: '',
     assigned_agent_id: '',
+    settlement_status: '',
     ptp_filter: '',
   });
 
   const [selectedIds, setSelectedIds] = useState([]);
+  const [bulkTlId, setBulkTlId] = useState('');
   const [bulkAgentId, setBulkAgentId] = useState('');
   const [loading, setLoading] = useState(true);
   const [banner, setBanner] = useState('');
@@ -51,6 +58,7 @@ export default function CasesTab() {
   const [showImport, setShowImport] = useState(false);
   const [importFile, setImportFile] = useState(null);
   const [importBatch, setImportBatch] = useState('');
+  const [importTlId, setImportTlId] = useState('');
   const [autoAssignImport, setAutoAssignImport] = useState(false);
   const [importing, setImporting] = useState(false);
 
@@ -69,6 +77,7 @@ export default function CasesTab() {
     emi_amount: '',
     overdue_amount: '',
     total_outstanding: '',
+    assigned_tl_id: '',
     assigned_agent_id: '',
   });
 
@@ -76,6 +85,8 @@ export default function CasesTab() {
   const [noteText, setNoteText] = useState('');
   const [noteType, setNoteType] = useState('call');
   const [noteFollowup, setNoteFollowup] = useState('');
+  const [settlementAmt, setSettlementAmt] = useState('');
+  const [settlementState, setSettlementState] = useState('');
   const [lightboxImg, setLightboxImg] = useState('');
 
   async function loadAll() {
@@ -96,7 +107,8 @@ export default function CasesTab() {
       setCases(casesRes.cases);
       setSummary(casesRes.summary);
       setFiltersMeta(metaRes);
-      setAgents(agentsRes.agents);
+      setAgents(agentsRes.agents || []);
+      setTls(agentsRes.tls || []);
     } catch (err) {
       setError(err.message);
     } finally {
@@ -120,7 +132,7 @@ export default function CasesTab() {
     }
   }
 
-  async function handleBulkAssign() {
+  async function handleBulkAssignAgent() {
     if (!selectedIds.length) return;
     setError('');
     setBanner('');
@@ -128,6 +140,23 @@ export default function CasesTab() {
       const res = await apiRequest('/api/cases/bulk-assign', {
         method: 'POST',
         body: { case_ids: selectedIds, agent_id: bulkAgentId || null },
+      });
+      setBanner(res.message);
+      setSelectedIds([]);
+      await loadAll();
+    } catch (err) {
+      setError(err.message);
+    }
+  }
+
+  async function handleBulkAssignTl() {
+    if (!selectedIds.length || !isOwner) return;
+    setError('');
+    setBanner('');
+    try {
+      const res = await apiRequest('/api/cases/bulk-assign', {
+        method: 'POST',
+        body: { case_ids: selectedIds, tl_id: bulkTlId || null },
       });
       setBanner(res.message);
       setSelectedIds([]);
@@ -162,12 +191,14 @@ export default function CasesTab() {
       const fd = new FormData();
       fd.append('file', importFile);
       if (importBatch) fd.append('batch_name', importBatch);
+      if (isOwner && importTlId) fd.append('assigned_tl_id', importTlId);
       fd.append('auto_assign_by_zone', String(autoAssignImport));
       const res = await apiRequest('/api/cases/import', { method: 'POST', body: fd });
       setBanner(`Import done: ${res.inserted} added, ${res.updated} updated, ${res.skipped} skipped.`);
       setShowImport(false);
       setImportFile(null);
       setImportBatch('');
+      setImportTlId('');
       await loadAll();
     } catch (err) {
       setError(err.message);
@@ -197,6 +228,7 @@ export default function CasesTab() {
         emi_amount: '',
         overdue_amount: '',
         total_outstanding: '',
+        assigned_tl_id: '',
         assigned_agent_id: '',
       });
       await loadAll();
@@ -209,6 +241,8 @@ export default function CasesTab() {
     try {
       const res = await apiRequest(`/api/cases/${id}`);
       setDetailData(res);
+      setSettlementAmt(res.case.settlement_amount ? String(res.case.settlement_amount) : '');
+      setSettlementState(res.case.settlement_status || '');
     } catch (err) {
       setError(err.message);
     }
@@ -235,16 +269,35 @@ export default function CasesTab() {
     }
   }
 
-  async function handleQuickAssignSingle(caseId, agentId) {
+  async function handleQuickAssignSingle(caseId, field, val) {
     try {
       await apiRequest(`/api/cases/${caseId}`, {
         method: 'PATCH',
         body: {
-          assigned_agent_id: agentId ? Number(agentId) : null,
-          status: agentId ? 'Assigned' : 'New',
+          [field]: val ? Number(val) : null,
+          status: val ? 'Assigned' : undefined,
         },
       });
       await openCaseDetail(caseId);
+      await loadAll();
+    } catch (err) {
+      setError(err.message);
+    }
+  }
+
+  async function handleSaveSettlement(e) {
+    e.preventDefault();
+    if (!detailData) return;
+    try {
+      await apiRequest(`/api/cases/${detailData.case.id}`, {
+        method: 'PATCH',
+        body: {
+          settlement_amount: settlementAmt ? Number(settlementAmt) : null,
+          settlement_status: settlementState,
+        },
+      });
+      setBanner('Settlement status updated.');
+      await openCaseDetail(detailData.case.id);
       await loadAll();
     } catch (err) {
       setError(err.message);
@@ -289,7 +342,7 @@ export default function CasesTab() {
       {/* Data Segregation Bar */}
       <div className="card" style={{ marginBottom: 14 }}>
         <div style={{ fontSize: 12, fontWeight: 700, color: 'var(--text-muted)', marginBottom: 8, textTransform: 'uppercase' }}>
-          Segregate & Filter Data (Bank / Bucket / Area / Agent / Status / PTP)
+          Segregate & Filter Data (Bank / Bucket / Area / TL / Agent / Settlement / PTP)
         </div>
         <div className="filter-bar">
           <input
@@ -314,10 +367,23 @@ export default function CasesTab() {
             <option value="">All Statuses</option>
             {filtersMeta.statuses.map((s) => <option key={s} value={s}>{s}</option>)}
           </select>
+          {isOwner && (
+            <select className="select" value={filters.assigned_tl_id} onChange={(e) => setFilters({ ...filters, assigned_tl_id: e.target.value })}>
+              <option value="">All Team Leaders</option>
+              <option value="unassigned">Unassigned TL</option>
+              {tls.map((t) => <option key={t.id} value={t.id}>{t.full_name} ({t.agent_code})</option>)}
+            </select>
+          )}
           <select className="select" value={filters.assigned_agent_id} onChange={(e) => setFilters({ ...filters, assigned_agent_id: e.target.value })}>
             <option value="">All Agents</option>
-            <option value="unassigned">Unassigned Only</option>
+            <option value="unassigned">Unassigned Agent</option>
             {agents.map((a) => <option key={a.id} value={a.id}>{a.full_name} ({a.agent_code})</option>)}
+          </select>
+          <select className="select" value={filters.settlement_status} onChange={(e) => setFilters({ ...filters, settlement_status: e.target.value })}>
+            <option value="">All Settlements</option>
+            <option value="Proposed">Settlement Proposed</option>
+            <option value="Approved">Settlement Approved</option>
+            <option value="Settled">Settled</option>
           </select>
           <select className="select" value={filters.ptp_filter} onChange={(e) => setFilters({ ...filters, ptp_filter: e.target.value })}>
             <option value="">All PTP Dates</option>
@@ -327,7 +393,7 @@ export default function CasesTab() {
           </select>
           <button
             className="btn btn-outline"
-            onClick={() => setFilters({ search: '', bank_nbfc: '', bucket_dpd: '', area_zone: '', status: '', assigned_agent_id: '', ptp_filter: '' })}
+            onClick={() => setFilters({ search: '', bank_nbfc: '', bucket_dpd: '', area_zone: '', status: '', assigned_tl_id: '', assigned_agent_id: '', settlement_status: '', ptp_filter: '' })}
           >
             Clear Filters
           </button>
@@ -336,24 +402,32 @@ export default function CasesTab() {
         {/* Bulk Segregation & Assignment Toolbar */}
         <div className="toolbar" style={{ marginBottom: 0, paddingTop: 10, borderTop: '1px solid var(--border)' }}>
           <div className="toolbar-group">
-            <span style={{ fontSize: 13, fontWeight: 600 }}>
-              {selectedIds.length} selected
-            </span>
-            <select
-              className="select"
-              style={{ width: 220 }}
-              value={bulkAgentId}
-              onChange={(e) => setBulkAgentId(e.target.value)}
-            >
-              <option value="">-- Unassign / Select Agent --</option>
+            <span style={{ fontSize: 13, fontWeight: 600 }}>{selectedIds.length} selected</span>
+
+            {isOwner && (
+              <>
+                <select className="select" style={{ width: 190 }} value={bulkTlId} onChange={(e) => setBulkTlId(e.target.value)}>
+                  <option value="">-- Assign to TL --</option>
+                  {tls.filter((t) => t.is_active).map((t) => (
+                    <option key={t.id} value={t.id}>{t.full_name} ({t.agent_code})</option>
+                  ))}
+                </select>
+                <button className="btn btn-outline btn-sm" disabled={!selectedIds.length} onClick={handleBulkAssignTl}>
+                  Assign TL
+                </button>
+              </>
+            )}
+
+            <select className="select" style={{ width: 210 }} value={bulkAgentId} onChange={(e) => setBulkAgentId(e.target.value)}>
+              <option value="">-- Assign to Agent --</option>
               {agents.filter((a) => a.is_active).map((a) => (
                 <option key={a.id} value={a.id}>
-                  {a.full_name} ({a.agent_code}) - {a.assigned_zone || 'Any Zone'}
+                  {a.full_name} ({a.agent_code}) - {a.assigned_zone || 'Any'}
                 </option>
               ))}
             </select>
-            <button className="btn btn-primary btn-sm" disabled={!selectedIds.length} onClick={handleBulkAssign}>
-              <UserCheck size={14} /> Assign Selected
+            <button className="btn btn-primary btn-sm" disabled={!selectedIds.length} onClick={handleBulkAssignAgent}>
+              <UserCheck size={14} /> Assign Agent
             </button>
           </div>
           <button className="btn btn-success btn-sm" onClick={handleAutoAssignZone}>
@@ -380,7 +454,7 @@ export default function CasesTab() {
                 <th>Area / Address</th>
                 <th>Overdue / Collected</th>
                 <th>Status & PTP</th>
-                <th>Assigned Agent</th>
+                <th>TL & Assigned Agent</th>
                 <th>Visits</th>
               </tr>
             </thead>
@@ -388,7 +462,7 @@ export default function CasesTab() {
               {loading ? (
                 <tr><td colSpan={8}>Loading cases...</td></tr>
               ) : cases.length === 0 ? (
-                <tr><td colSpan={8} style={{ color: 'var(--text-muted)' }}>No cases match your filters. Upload an Excel/CSV or add a case.</td></tr>
+                <tr><td colSpan={8} style={{ color: 'var(--text-muted)' }}>No cases match your filters.</td></tr>
               ) : cases.map((c) => (
                 <tr key={c.id} style={{ cursor: 'pointer' }} onClick={() => openCaseDetail(c.id)}>
                   <td onClick={(e) => e.stopPropagation()}>
@@ -418,13 +492,21 @@ export default function CasesTab() {
                   </td>
                   <td>
                     <span className={`badge ${STATUS_BADGES[c.status] || 'badge-gray'}`}>{c.status}</span>
-                    {c.ptp_date && (
-                      <div style={{ fontSize: 11, color: 'var(--warning)', marginTop: 2 }}>
-                        PTP: {c.ptp_date}
+                    {c.settlement_status && (
+                      <div style={{ fontSize: 11, color: 'var(--primary)', fontWeight: 600 }}>
+                        Settle: {c.settlement_status}
                       </div>
+                    )}
+                    {c.ptp_date && (
+                      <div style={{ fontSize: 11, color: 'var(--warning)', marginTop: 2 }}>PTP: {c.ptp_date}</div>
                     )}
                   </td>
                   <td>
+                    {c.assigned_tl_name && (
+                      <div style={{ fontSize: 11, color: 'var(--warning)', fontWeight: 600 }}>
+                        TL: {c.assigned_tl_name}
+                      </div>
+                    )}
                     {c.assigned_agent_name ? (
                       <div>
                         <div style={{ fontWeight: 600 }}>{c.assigned_agent_name}</div>
@@ -464,7 +546,7 @@ export default function CasesTab() {
                 />
               </div>
               <div className="form-field" style={{ marginBottom: 12 }}>
-                <label>Batch Name (Optional — e.g., HDFC Dec Bucket 2)</label>
+                <label>Batch Name (Optional)</label>
                 <input
                   className="input"
                   value={importBatch}
@@ -472,6 +554,17 @@ export default function CasesTab() {
                   placeholder="HDFC Dec Portfolio"
                 />
               </div>
+              {isOwner && (
+                <div className="form-field" style={{ marginBottom: 12 }}>
+                  <label>Assign Entire Batch to Team Leader (Optional)</label>
+                  <select className="select" value={importTlId} onChange={(e) => setImportTlId(e.target.value)}>
+                    <option value="">Keep Unassigned / Use Agent Code</option>
+                    {tls.filter((t) => t.is_active).map((t) => (
+                      <option key={t.id} value={t.id}>{t.full_name} ({t.agent_code})</option>
+                    ))}
+                  </select>
+                </div>
+              )}
               <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13, marginBottom: 16, cursor: 'pointer' }}>
                 <input
                   type="checkbox"
@@ -546,6 +639,17 @@ export default function CasesTab() {
                   <label>Total Outstanding (₹)</label>
                   <input type="number" className="input" value={newCase.total_outstanding} onChange={(e) => setNewCase({ ...newCase, total_outstanding: e.target.value })} />
                 </div>
+                {isOwner && (
+                  <div className="form-field">
+                    <label>Assign to Team Leader (TL)</label>
+                    <select className="select" value={newCase.assigned_tl_id} onChange={(e) => setNewCase({ ...newCase, assigned_tl_id: e.target.value })}>
+                      <option value="">Unassigned</option>
+                      {tls.filter((t) => t.is_active).map((t) => (
+                        <option key={t.id} value={t.id}>{t.full_name} ({t.agent_code})</option>
+                      ))}
+                    </select>
+                  </div>
+                )}
                 <div className="form-field">
                   <label>Assign to Agent</label>
                   <select className="select" value={newCase.assigned_agent_id} onChange={(e) => setNewCase({ ...newCase, assigned_agent_id: e.target.value })}>
@@ -565,7 +669,7 @@ export default function CasesTab() {
         </div>
       )}
 
-      {/* Case Detail & CRM Drawer */}
+      {/* Case Detail & CRM / Settlement Drawer */}
       {detailData && (
         <div className="drawer-backdrop" onClick={() => setDetailData(null)}>
           <div className="drawer" onClick={(e) => e.stopPropagation()}>
@@ -587,20 +691,61 @@ export default function CasesTab() {
                 <div><strong>Collected:</strong> <span style={{ color: 'var(--success)', fontWeight: 700 }}>{formatCurrency(detailData.case.total_collected)}</span></div>
                 <div style={{ gridColumn: '1 / -1' }}><strong>Address:</strong> {detailData.case.address}, {detailData.case.city} {detailData.case.pincode} ({detailData.case.area_zone})</div>
               </div>
-              <div style={{ marginTop: 12 }}>
-                <label style={{ fontSize: 12, fontWeight: 600, color: 'var(--text-muted)' }}>Assigned Field Agent</label>
-                <select
-                  className="select"
-                  value={detailData.case.assigned_agent_id || ''}
-                  onChange={(e) => handleQuickAssignSingle(detailData.case.id, e.target.value)}
-                >
-                  <option value="">Unassigned</option>
-                  {agents.filter((a) => a.is_active).map((a) => (
-                    <option key={a.id} value={a.id}>{a.full_name} ({a.agent_code})</option>
-                  ))}
-                </select>
+
+              <div className="form-grid" style={{ marginTop: 12 }}>
+                {isOwner && (
+                  <div className="form-field">
+                    <label>Team Leader (TL)</label>
+                    <select
+                      className="select"
+                      value={detailData.case.assigned_tl_id || ''}
+                      onChange={(e) => handleQuickAssignSingle(detailData.case.id, 'assigned_tl_id', e.target.value)}
+                    >
+                      <option value="">Unassigned</option>
+                      {tls.filter((t) => t.is_active).map((t) => (
+                        <option key={t.id} value={t.id}>{t.full_name} ({t.agent_code})</option>
+                      ))}
+                    </select>
+                  </div>
+                )}
+                <div className="form-field">
+                  <label>Assigned Field Agent</label>
+                  <select
+                    className="select"
+                    value={detailData.case.assigned_agent_id || ''}
+                    onChange={(e) => handleQuickAssignSingle(detailData.case.id, 'assigned_agent_id', e.target.value)}
+                  >
+                    <option value="">Unassigned</option>
+                    {agents.filter((a) => a.is_active).map((a) => (
+                      <option key={a.id} value={a.id}>{a.full_name} ({a.agent_code})</option>
+                    ))}
+                  </select>
+                </div>
               </div>
             </div>
+
+            {/* LOS Settlement Proposal / Approval */}
+            <form onSubmit={handleSaveSettlement} className="card" style={{ marginBottom: 14 }}>
+              <div style={{ fontWeight: 700, fontSize: 13, marginBottom: 8, display: 'flex', alignItems: 'center', gap: 6 }}>
+                <BadgeIndianRupee size={15} /> Settlement Proposal & Approval
+              </div>
+              <div style={{ display: 'flex', gap: 8 }}>
+                <input
+                  type="number"
+                  className="input"
+                  placeholder="Settlement Amount (₹)"
+                  value={settlementAmt}
+                  onChange={(e) => setSettlementAmt(e.target.value)}
+                />
+                <select className="select" value={settlementState} onChange={(e) => setSettlementState(e.target.value)}>
+                  <option value="">None</option>
+                  <option value="Proposed">Proposed (By TL)</option>
+                  {isOwner && <option value="Approved">Approved (Owner)</option>}
+                  {isOwner && <option value="Settled">Settled (Owner)</option>}
+                </select>
+                <button className="btn btn-outline" type="submit">Save</button>
+              </div>
+            </form>
 
             {/* Add CRM Call / Follow-up Note */}
             <form onSubmit={handleAddActivity} className="card" style={{ marginBottom: 14 }}>
@@ -633,7 +778,7 @@ export default function CasesTab() {
               </div>
             </form>
 
-            {/* Field Visits with Geotagged Photos */}
+            {/* Field Visits with Geotagged Photos & Receipts */}
             <h4 style={{ margin: '12px 0 8px' }}>Field Visits & Photo Proofs ({detailData.visits.length})</h4>
             {detailData.visits.length === 0 ? (
               <div style={{ fontSize: 13, color: 'var(--text-muted)', marginBottom: 14 }}>No field visits logged yet.</div>
@@ -644,7 +789,11 @@ export default function CasesTab() {
                     <span className="badge badge-blue">{v.visit_status}</span>{' '}
                     <strong style={{ fontSize: 13 }}>{v.agent_name} ({v.agent_code})</strong>
                     <div style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 2 }}>{formatDateTime(v.visited_at)}</div>
-                    {v.collected_amount > 0 && <div style={{ fontSize: 12, color: 'var(--success)', fontWeight: 700 }}>Collected: {formatCurrency(v.collected_amount)} ({v.payment_mode || 'Cash/UPI'})</div>}
+                    {v.collected_amount > 0 && (
+                      <div style={{ fontSize: 12, color: 'var(--success)', fontWeight: 700 }}>
+                        Collected: {formatCurrency(v.collected_amount)} ({v.payment_mode || 'Cash/UPI'}) {v.receipt_no ? `· ${v.receipt_no}` : ''}
+                      </div>
+                    )}
                     {v.ptp_date && <div style={{ fontSize: 12, color: 'var(--warning)' }}>PTP: {v.ptp_date} {v.ptp_amount ? `(${formatCurrency(v.ptp_amount)})` : ''}</div>}
                     {v.remarks && <div style={{ fontSize: 12, marginTop: 4 }}>{v.remarks}</div>}
                     {v.latitude && v.longitude && (

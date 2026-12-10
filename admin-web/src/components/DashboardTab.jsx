@@ -2,12 +2,14 @@ import React, { useEffect, useState } from 'react';
 import { Sparkles, MapPin, Camera, RefreshCw } from 'lucide-react';
 import { apiRequest, formatCurrency, formatDateTime } from '../api';
 
-export default function DashboardTab({ onNavigate }) {
+export default function DashboardTab({ user, onNavigate }) {
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [seeding, setSeeding] = useState(false);
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
+
+  const isOwner = user.role === 'admin' || user.role === 'owner';
 
   async function loadSummary() {
     setLoading(true);
@@ -44,18 +46,20 @@ export default function DashboardTab({ onNavigate }) {
   if (loading && !data) return <div className="card">Loading dashboard...</div>;
   if (error) return <div className="error-box">{error}</div>;
 
-  const { kpis, byBank, byBucket, ptpQueue, recentVisits } = data;
+  const { kpis, byBank, byBucket, ptpQueue, recentVisits, teamPerformance = [] } = data;
 
   return (
     <div>
       <div className="toolbar">
         <div className="toolbar-group">
           <span style={{ color: 'var(--text-muted)', fontSize: 13 }}>
-            Real-time portfolio segregation, collection & field operations overview
+            {isOwner
+              ? 'Company-wide LOS recovery overview across all Team Leaders & Field Agents'
+              : `Team Leader (${user.agent_code}) recovery performance & operations`}
           </span>
         </div>
         <div className="toolbar-group">
-          {kpis.total_cases === 0 && (
+          {isOwner && kpis.total_cases === 0 && (
             <button className="btn btn-success" onClick={handleDemoSeed} disabled={seeding}>
               <Sparkles size={15} />
               {seeding ? 'Loading Demo...' : 'Load Sample Demo Data'}
@@ -72,9 +76,9 @@ export default function DashboardTab({ onNavigate }) {
 
       <div className="kpi-grid">
         <div className="card">
-          <div className="kpi-label">Total Loan Cases</div>
+          <div className="kpi-label">Total Cases</div>
           <div className="kpi-value">{kpis.total_cases}</div>
-          <div className="kpi-sub">{kpis.unassigned_cases} unassigned cases</div>
+          <div className="kpi-sub">{kpis.unassigned_cases} unassigned to agent</div>
         </div>
         <div className="card">
           <div className="kpi-label">Total Overdue Pool</div>
@@ -87,16 +91,76 @@ export default function DashboardTab({ onNavigate }) {
           <div className="kpi-sub">Today: {formatCurrency(kpis.collected_today)}</div>
         </div>
         <div className="card">
-          <div className="kpi-label">Field Agents & Visits</div>
+          <div className="kpi-label">Agents & Visits</div>
           <div className="kpi-value">{kpis.on_duty_agents} / {kpis.active_agents}</div>
           <div className="kpi-sub">{kpis.visits_today} visits logged today</div>
         </div>
         <div className="card">
-          <div className="kpi-label">PTP Alerts</div>
+          <div className="kpi-label">PTP & Settlements</div>
           <div className="kpi-value" style={{ color: kpis.ptp_overdue > 0 ? 'var(--danger)' : 'var(--warning)' }}>
-            {kpis.ptp_due_today} Today
+            {kpis.ptp_due_today} PTP Today
           </div>
-          <div className="kpi-sub">{kpis.ptp_overdue} overdue PTPs</div>
+          <div className="kpi-sub">
+            {kpis.ptp_overdue} overdue · {kpis.pending_settlements || 0} settlements
+          </div>
+        </div>
+      </div>
+
+      {/* Team Leader / Agent Target vs Recovery Performance */}
+      <div className="card" style={{ marginBottom: 16 }}>
+        <div className="toolbar" style={{ marginBottom: 10 }}>
+          <strong>{isOwner ? 'Team Leader (TL) Target vs Recovery' : 'My Team Agents Target vs Recovery'}</strong>
+          <button className="btn btn-outline btn-sm" onClick={() => onNavigate('agents')}>
+            {isOwner ? 'Manage TLs & Agents' : 'Manage My Agents'}
+          </button>
+        </div>
+        <div className="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>{isOwner ? 'Team Leader' : 'Field Agent'}</th>
+                <th>Zone</th>
+                {isOwner ? <th>Agents</th> : <th>Visits Today</th>}
+                <th>Cases</th>
+                <th>Overdue</th>
+                <th>Monthly Target</th>
+                <th>Collected</th>
+                <th>Target %</th>
+              </tr>
+            </thead>
+            <tbody>
+              {teamPerformance.length === 0 ? (
+                <tr>
+                  <td colSpan={8} style={{ color: 'var(--text-muted)' }}>
+                    {isOwner ? 'No Team Leaders created yet.' : 'No Agents assigned to your team yet.'}
+                  </td>
+                </tr>
+              ) : teamPerformance.map((row) => {
+                const pct = row.monthly_target > 0
+                  ? Math.min(100, Math.round((row.collected / row.monthly_target) * 100))
+                  : 0;
+                return (
+                  <tr key={row.id}>
+                    <td>
+                      <div style={{ fontWeight: 700 }}>{row.full_name}</div>
+                      <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>{row.agent_code}</div>
+                    </td>
+                    <td>{row.assigned_zone || 'All'}</td>
+                    <td>{isOwner ? row.agents_count : row.visits_today}</td>
+                    <td>{row.cases_count}</td>
+                    <td>{formatCurrency(row.overdue)}</td>
+                    <td>{formatCurrency(row.monthly_target)}</td>
+                    <td style={{ color: 'var(--success)', fontWeight: 700 }}>{formatCurrency(row.collected)}</td>
+                    <td>
+                      <span className={`badge ${pct >= 75 ? 'badge-green' : pct >= 35 ? 'badge-amber' : 'badge-gray'}`}>
+                        {row.monthly_target > 0 ? `${pct}%` : 'No Target'}
+                      </span>
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
         </div>
       </div>
 
@@ -104,7 +168,7 @@ export default function DashboardTab({ onNavigate }) {
         <div className="card">
           <div className="toolbar" style={{ marginBottom: 10 }}>
             <strong>Segregation by Bank / NBFC</strong>
-            <button className="btn btn-outline btn-sm" onClick={() => onNavigate('cases')}>View All Cases</button>
+            <button className="btn btn-outline btn-sm" onClick={() => onNavigate('cases')}>View Cases</button>
           </div>
           <div className="table-wrap">
             <table>
@@ -118,7 +182,7 @@ export default function DashboardTab({ onNavigate }) {
               </thead>
               <tbody>
                 {byBank.length === 0 ? (
-                  <tr><td colSpan={4} style={{ color: 'var(--text-muted)' }}>No cases uploaded yet.</td></tr>
+                  <tr><td colSpan={4} style={{ color: 'var(--text-muted)' }}>No cases yet.</td></tr>
                 ) : byBank.map((b) => (
                   <tr key={b.label}>
                     <td><strong>{b.label}</strong></td>
@@ -135,7 +199,7 @@ export default function DashboardTab({ onNavigate }) {
         <div className="card">
           <div className="toolbar" style={{ marginBottom: 10 }}>
             <strong>Segregation by DPD Bucket</strong>
-            <button className="btn btn-outline btn-sm" onClick={() => onNavigate('cases')}>Assign Agents</button>
+            <button className="btn btn-outline btn-sm" onClick={() => onNavigate('cases')}>Assign Cases</button>
           </div>
           <div className="table-wrap">
             <table>
@@ -232,7 +296,9 @@ export default function DashboardTab({ onNavigate }) {
                     <td>
                       <span className="badge badge-blue">{v.visit_status}</span>
                       {v.collected_amount > 0 && (
-                        <div style={{ fontSize: 11, color: 'var(--success)', fontWeight: 600 }}>+{formatCurrency(v.collected_amount)}</div>
+                        <div style={{ fontSize: 11, color: 'var(--success)', fontWeight: 600 }}>
+                          +{formatCurrency(v.collected_amount)} {v.receipt_no ? `(${v.receipt_no})` : ''}
+                        </div>
                       )}
                     </td>
                     <td style={{ fontSize: 11 }}>
