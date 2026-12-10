@@ -10,7 +10,7 @@ import {
   Image,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import { apiFetch, formatCurrency, getServerUrl } from '../services/api';
+import { apiFetch, formatCurrency, getServerUrl, resolveMediaUrl } from '../services/api';
 
 export default function CaseDetailScreen({ loanCase, onBack, onStartVisit }) {
   const [detail, setDetail] = useState(null);
@@ -138,7 +138,7 @@ export default function CaseDetailScreen({ loanCase, onBack, onStartVisit }) {
             {v.remarks ? <Text style={{ marginTop: 4, color: '#334155' }}>{v.remarks}</Text> : null}
             {v.photo_path ? (
               <Image
-                source={{ uri: `${serverUrl}${v.photo_path}` }}
+                source={{ uri: resolveMediaUrl(serverUrl, v.photo_path) }}
                 style={styles.visitPhoto}
               />
             ) : null}

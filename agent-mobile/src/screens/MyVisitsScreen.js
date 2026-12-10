@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { View, Text, FlatList, Image, StyleSheet, RefreshControl } from 'react-native';
-import { apiFetch, formatCurrency, getServerUrl } from '../services/api';
+import { apiFetch, formatCurrency, getServerUrl, resolveMediaUrl } from '../services/api';
 
 export default function MyVisitsScreen() {
   const [visits, setVisits] = useState([]);
@@ -33,7 +33,7 @@ export default function MyVisitsScreen() {
           <View style={styles.card}>
             <View style={{ flexDirection: 'row', gap: 10 }}>
               {item.photo_path ? (
-                <Image source={{ uri: `${serverUrl}${item.photo_path}` }} style={styles.thumb} />
+                <Image source={{ uri: resolveMediaUrl(serverUrl, item.photo_path) }} style={styles.thumb} />
               ) : null}
               <View style={{ flex: 1 }}>
                 <Text style={styles.name}>{item.borrower_name}</Text>

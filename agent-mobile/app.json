@@ -30,7 +30,8 @@
         {
           "cameraPermission": "Allow RecoverTrack Agent to take timestamped visit proof photos."
         }
-      ]
+      ],
+      "expo-asset"
     ],
     "extra": {
       "eas": {

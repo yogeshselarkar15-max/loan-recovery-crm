@@ -4,8 +4,8 @@ const TOKEN_KEY = 'rt_agent_token';
 const USER_KEY = 'rt_agent_user';
 const SERVER_URL_KEY = 'rt_server_url';
 
-// Default works on Android Emulator; update in Login -> Server URL for real phones or cloud URL
-const DEFAULT_SERVER_URL = 'http://10.0.2.2:5000';
+// Pre-configured to the live 24x7 Render cloud server (editable in Login -> Server URL Settings)
+const DEFAULT_SERVER_URL = 'https://loan-recovery-crm.onrender.com';
 
 export async function getServerUrl() {
   const saved = await AsyncStorage.getItem(SERVER_URL_KEY);
@@ -71,4 +71,10 @@ export async function uploadVisit(formData) {
 export function formatCurrency(num) {
   const n = Number(num) || 0;
   return '₹' + n.toLocaleString('en-IN');
+}
+
+export function resolveMediaUrl(serverUrl, path) {
+  if (!path) return '';
+  if (path.startsWith('http://') || path.startsWith('https://')) return path;
+  return `${serverUrl}${path}`;
 }
