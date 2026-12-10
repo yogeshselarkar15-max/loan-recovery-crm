@@ -347,6 +347,14 @@ function pickField(normRow, aliases) {
   return '';
 }
 
+function parseMoney(rawVal) {
+  if (rawVal === undefined || rawVal === null || rawVal === '') return 0;
+  if (typeof rawVal === 'number') return Number.isFinite(rawVal) ? rawVal : 0;
+  const cleaned = String(rawVal).replace(/[^0-9.-]/g, '');
+  const num = Number(cleaned);
+  return Number.isFinite(num) ? num : 0;
+}
+
 // POST /api/cases/import — bulk Excel/CSV import (Owner or TL scoped to their team)
 router.post('/import', authenticate, requireOwnerOrTL, upload.single('file'), asyncHandler(async (req, res) => {
   if (!req.file) {
@@ -392,8 +400,8 @@ router.post('/import', authenticate, requireOwnerOrTL, upload.single('file'), as
       norm[String(k).toLowerCase().replace(/[^a-z0-9]/g, '')] = v;
     }
 
-    const loanNo = pickField(norm, ['loanaccountno', 'loanno', 'lan', 'accountno', 'loanid', 'caseid', 'agreementno']);
-    const borrowerName = pickField(norm, ['borrowername', 'customername', 'name', 'clientname', 'applicantname']);
+    const loanNo = pickField(norm, ['loanaccountno', 'loanaccountnumber', 'loanno', 'loannumber', 'lan', 'accountno', 'accountnumber', 'loanid', 'caseid', 'agreementno', 'applno']);
+    const borrowerName = pickField(norm, ['borrowername', 'customername', 'name', 'clientname', 'applicantname', 'partyname']);
 
     if (!loanNo || !borrowerName) {
       skipped++;
@@ -403,20 +411,20 @@ router.post('/import', authenticate, requireOwnerOrTL, upload.single('file'), as
       continue;
     }
 
-    const phone = pickField(norm, ['phone', 'mobile', 'mobileno', 'phonenumber', 'contact']);
+    const phone = pickField(norm, ['phone', 'mobile', 'mobileno', 'mobilenumber', 'phonenumber', 'contact', 'contactno']);
     const altPhone = pickField(norm, ['altphone', 'alternateno', 'altmobile', 'secondaryphone']);
-    const address = pickField(norm, ['address', 'fulladdress', 'residenceaddress', 'location']);
+    const address = pickField(norm, ['address', 'fulladdress', 'residenceaddress', 'location', 'customeraddress']);
     const city = pickField(norm, ['city', 'town', 'district']);
     const pincode = pickField(norm, ['pincode', 'pin', 'zipcode', 'postalcode']);
     const areaZone = pickField(norm, ['areazone', 'zone', 'area', 'locality', 'branch', 'territory']) || city;
-    const bankNbfc = pickField(norm, ['banknbfc', 'bank', 'nbfc', 'portfolio', 'lender', 'client']);
+    const bankNbfc = pickField(norm, ['banknbfc', 'bank', 'nbfc', 'portfolio', 'lender', 'client', 'financier', 'company']);
     const productType = pickField(norm, ['producttype', 'product', 'loantype', 'scheme']) || 'Personal Loan';
-    const dpdDays = Number(pickField(norm, ['dpddays', 'dpd', 'overduedays'])) || 0;
+    const dpdDays = Math.round(parseMoney(pickField(norm, ['dpddays', 'dpd', 'overduedays', 'bucketdays'])));
     const bucketDpd = computeBucket(dpdDays, pickField(norm, ['bucketdpd', 'bucket', 'dpdbucket']));
-    const emiAmount = Number(pickField(norm, ['emiamount', 'emi', 'installment'])) || 0;
-    const overdueAmount = Number(pickField(norm, ['overdueamount', 'overdue', 'totaloverdue', 'dueamount'])) || 0;
-    const totalOutstanding = Number(pickField(norm, ['totaloutstanding', 'outstanding', 'pos', 'principaloutstanding'])) || overdueAmount;
-    const agentCodeRaw = pickField(norm, ['assignedagentcode', 'agentcode', 'agentid', 'agent']);
+    const emiAmount = parseMoney(pickField(norm, ['emiamount', 'emi', 'installment', 'emiamt']));
+    const overdueAmount = parseMoney(pickField(norm, ['overdueamount', 'overdueamt', 'overdue', 'totaloverdue', 'dueamount', 'dueamt', 'totaldue', 'emidue', 'pendingamount', 'pending', 'due', 'amount']));
+    const totalOutstanding = parseMoney(pickField(norm, ['totaloutstanding', 'outstanding', 'outstandingamt', 'pos', 'posamt', 'tos', 'principaloutstanding', 'loanamount', 'principal'])) || overdueAmount;
+    const agentCodeRaw = pickField(norm, ['assignedagentcode', 'agentcode', 'agentid', 'agent', 'agentname']);
 
     let assignedAgentId = null;
     let assignedTlId = defaultTlId;

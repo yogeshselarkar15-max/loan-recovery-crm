@@ -1,6 +1,5 @@
 import React, { useEffect, useState } from 'react';
 import {
-  Upload,
   Download,
   UserCheck,
   Wand2,
@@ -26,7 +25,7 @@ const STATUS_BADGES = {
   Refused: 'badge-red',
 };
 
-export default function CasesTab({ user, onNavigate }) {
+export default function CasesTab({ user }) {
   const isOwner = user.role === 'admin' || user.role === 'owner';
 
   const [cases, setCases] = useState([]);
@@ -283,11 +282,6 @@ export default function CasesTab({ user, onNavigate }) {
           <button className="btn btn-outline" onClick={handleExport}>
             <Download size={15} /> Export Excel
           </button>
-          {onNavigate && (
-            <button className="btn btn-primary" onClick={() => onNavigate('upload')}>
-              <Upload size={15} /> Upload / Add Loan Data
-            </button>
-          )}
         </div>
       </div>
 

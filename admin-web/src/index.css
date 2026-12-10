@@ -40,6 +40,12 @@ button, input, select, textarea {
   min-height: 100vh;
 }
 
+.layout-single {
+  display: flex;
+  flex-direction: column;
+  min-height: 100vh;
+}
+
 .sidebar {
   width: 248px;
   background: var(--sidebar-bg);

@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { Upload, FileSpreadsheet, Plus, CheckCircle2 } from 'lucide-react';
 import { apiRequest, downloadWithAuth } from '../api';
 
-export default function UploadTab({ user, onNavigate }) {
+export default function UploadTab({ user }) {
   const isOwner = user.role === 'admin' || user.role === 'owner';
 
   const [tls, setTls] = useState([]);
@@ -115,9 +115,6 @@ export default function UploadTab({ user, onNavigate }) {
             onClick={() => downloadWithAuth('/api/cases/template', 'loan_recovery_template.xlsx')}
           >
             <FileSpreadsheet size={15} /> Download Sample Excel Template
-          </button>
-          <button className="btn btn-outline" onClick={() => onNavigate('cases')}>
-            View All Loan IDs →
           </button>
         </div>
       </div>
