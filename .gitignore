@@ -1,0 +1,10 @@
+node_modules/
+admin-web/dist/
+backend/data/
+backend/uploads/
+backend/.env
+CLOUD-SETUP-NOTES.txt
+.expo/
+*.db
+*.db-wal
+*.db-shm
