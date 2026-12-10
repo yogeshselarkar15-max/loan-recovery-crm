@@ -1,14 +1,13 @@
 import React, { useEffect, useState } from 'react';
 import {
   Upload,
-  Plus,
   Download,
   UserCheck,
   Wand2,
+  Trash2,
   X,
   Phone,
   MapPin,
-  FileSpreadsheet,
   MessageSquarePlus,
   BadgeIndianRupee,
 } from 'lucide-react';
@@ -27,7 +26,7 @@ const STATUS_BADGES = {
   Refused: 'badge-red',
 };
 
-export default function CasesTab({ user }) {
+export default function CasesTab({ user, onNavigate }) {
   const isOwner = user.role === 'admin' || user.role === 'owner';
 
   const [cases, setCases] = useState([]);
@@ -54,32 +53,6 @@ export default function CasesTab({ user }) {
   const [loading, setLoading] = useState(true);
   const [banner, setBanner] = useState('');
   const [error, setError] = useState('');
-
-  const [showImport, setShowImport] = useState(false);
-  const [importFile, setImportFile] = useState(null);
-  const [importBatch, setImportBatch] = useState('');
-  const [importTlId, setImportTlId] = useState('');
-  const [autoAssignImport, setAutoAssignImport] = useState(false);
-  const [importing, setImporting] = useState(false);
-
-  const [showAdd, setShowAdd] = useState(false);
-  const [newCase, setNewCase] = useState({
-    loan_account_no: '',
-    borrower_name: '',
-    phone: '',
-    address: '',
-    city: '',
-    pincode: '',
-    area_zone: '',
-    bank_nbfc: '',
-    product_type: 'Personal Loan',
-    dpd_days: 30,
-    emi_amount: '',
-    overdue_amount: '',
-    total_outstanding: '',
-    assigned_tl_id: '',
-    assigned_agent_id: '',
-  });
 
   const [detailData, setDetailData] = useState(null);
   const [noteText, setNoteText] = useState('');
@@ -166,6 +139,47 @@ export default function CasesTab({ user }) {
     }
   }
 
+  async function handleBulkDelete() {
+    if (!selectedIds.length || !isOwner) return;
+    if (!window.confirm(`Permanently delete ${selectedIds.length} selected Loan ID(s) and their visit records? This cannot be undone.`)) {
+      return;
+    }
+    setError('');
+    setBanner('');
+    try {
+      const res = await apiRequest('/api/cases/bulk-delete', {
+        method: 'POST',
+        body: { case_ids: selectedIds },
+      });
+      setBanner(res.message);
+      setSelectedIds([]);
+      await loadAll();
+    } catch (err) {
+      setError(err.message);
+    }
+  }
+
+  async function handleDeleteSingle(loanCase, e) {
+    if (e) e.stopPropagation();
+    if (!isOwner) return;
+    if (!window.confirm(`Permanently delete Loan ID "${loanCase.loan_account_no}" (${loanCase.borrower_name})?`)) {
+      return;
+    }
+    setError('');
+    setBanner('');
+    try {
+      const res = await apiRequest(`/api/cases/${loanCase.id}`, { method: 'DELETE' });
+      setBanner(res.message);
+      if (detailData?.case?.id === loanCase.id) {
+        setDetailData(null);
+      }
+      setSelectedIds((prev) => prev.filter((x) => x !== loanCase.id));
+      await loadAll();
+    } catch (err) {
+      setError(err.message);
+    }
+  }
+
   async function handleAutoAssignZone() {
     setError('');
     setBanner('');
@@ -176,61 +190,6 @@ export default function CasesTab({ user }) {
       });
       setBanner(res.message);
       setSelectedIds([]);
-      await loadAll();
-    } catch (err) {
-      setError(err.message);
-    }
-  }
-
-  async function handleImportSubmit(e) {
-    e.preventDefault();
-    if (!importFile) return;
-    setImporting(true);
-    setError('');
-    try {
-      const fd = new FormData();
-      fd.append('file', importFile);
-      if (importBatch) fd.append('batch_name', importBatch);
-      if (isOwner && importTlId) fd.append('assigned_tl_id', importTlId);
-      fd.append('auto_assign_by_zone', String(autoAssignImport));
-      const res = await apiRequest('/api/cases/import', { method: 'POST', body: fd });
-      setBanner(`Import done: ${res.inserted} added, ${res.updated} updated, ${res.skipped} skipped.`);
-      setShowImport(false);
-      setImportFile(null);
-      setImportBatch('');
-      setImportTlId('');
-      await loadAll();
-    } catch (err) {
-      setError(err.message);
-    } finally {
-      setImporting(false);
-    }
-  }
-
-  async function handleCreateCase(e) {
-    e.preventDefault();
-    setError('');
-    try {
-      await apiRequest('/api/cases', { method: 'POST', body: newCase });
-      setBanner(`Case ${newCase.loan_account_no} created.`);
-      setShowAdd(false);
-      setNewCase({
-        loan_account_no: '',
-        borrower_name: '',
-        phone: '',
-        address: '',
-        city: '',
-        pincode: '',
-        area_zone: '',
-        bank_nbfc: '',
-        product_type: 'Personal Loan',
-        dpd_days: 30,
-        emi_amount: '',
-        overdue_amount: '',
-        total_outstanding: '',
-        assigned_tl_id: '',
-        assigned_agent_id: '',
-      });
       await loadAll();
     } catch (err) {
       setError(err.message);
@@ -316,23 +275,19 @@ export default function CasesTab({ user }) {
     <div>
       <div className="toolbar">
         <div className="toolbar-group">
-          <span className="badge badge-blue">Cases: {summary.total_cases}</span>
+          <span className="badge badge-blue">Total Loan IDs: {summary.total_cases}</span>
           <span className="badge badge-amber">Overdue: {formatCurrency(summary.total_overdue)}</span>
           <span className="badge badge-green">Collected: {formatCurrency(summary.total_collected)}</span>
         </div>
         <div className="toolbar-group">
-          <button className="btn btn-outline" onClick={() => downloadWithAuth('/api/cases/template', 'loan_recovery_template.xlsx')}>
-            <FileSpreadsheet size={15} /> Sample Excel
-          </button>
           <button className="btn btn-outline" onClick={handleExport}>
-            <Download size={15} /> Export Filtered
+            <Download size={15} /> Export Excel
           </button>
-          <button className="btn btn-outline" onClick={() => setShowAdd(true)}>
-            <Plus size={15} /> Add Case
-          </button>
-          <button className="btn btn-primary" onClick={() => setShowImport(true)}>
-            <Upload size={15} /> Upload Excel / CSV
-          </button>
+          {onNavigate && (
+            <button className="btn btn-primary" onClick={() => onNavigate('upload')}>
+              <Upload size={15} /> Upload / Add Loan Data
+            </button>
+          )}
         </div>
       </div>
 
@@ -342,12 +297,12 @@ export default function CasesTab({ user }) {
       {/* Data Segregation Bar */}
       <div className="card" style={{ marginBottom: 14 }}>
         <div style={{ fontSize: 12, fontWeight: 700, color: 'var(--text-muted)', marginBottom: 8, textTransform: 'uppercase' }}>
-          Segregate & Filter Data (Bank / Bucket / Area / TL / Agent / Settlement / PTP)
+          Filter & Segregate Loan IDs (Bank / Bucket / Zone / TL Name / Agent Name / Status)
         </div>
         <div className="filter-bar">
           <input
             className="input"
-            placeholder="Search LAN, Name, Phone, Pincode..."
+            placeholder="Search Loan ID, Customer Name, Phone..."
             value={filters.search}
             onChange={(e) => setFilters({ ...filters, search: e.target.value })}
           />
@@ -369,21 +324,15 @@ export default function CasesTab({ user }) {
           </select>
           {isOwner && (
             <select className="select" value={filters.assigned_tl_id} onChange={(e) => setFilters({ ...filters, assigned_tl_id: e.target.value })}>
-              <option value="">All Team Leaders</option>
+              <option value="">All TL Names</option>
               <option value="unassigned">Unassigned TL</option>
               {tls.map((t) => <option key={t.id} value={t.id}>{t.full_name} ({t.agent_code})</option>)}
             </select>
           )}
           <select className="select" value={filters.assigned_agent_id} onChange={(e) => setFilters({ ...filters, assigned_agent_id: e.target.value })}>
-            <option value="">All Agents</option>
+            <option value="">All Agent Names</option>
             <option value="unassigned">Unassigned Agent</option>
             {agents.map((a) => <option key={a.id} value={a.id}>{a.full_name} ({a.agent_code})</option>)}
-          </select>
-          <select className="select" value={filters.settlement_status} onChange={(e) => setFilters({ ...filters, settlement_status: e.target.value })}>
-            <option value="">All Settlements</option>
-            <option value="Proposed">Settlement Proposed</option>
-            <option value="Approved">Settlement Approved</option>
-            <option value="Settled">Settled</option>
           </select>
           <select className="select" value={filters.ptp_filter} onChange={(e) => setFilters({ ...filters, ptp_filter: e.target.value })}>
             <option value="">All PTP Dates</option>
@@ -399,14 +348,14 @@ export default function CasesTab({ user }) {
           </button>
         </div>
 
-        {/* Bulk Segregation & Assignment Toolbar */}
+        {/* Bulk Assignment & Delete Toolbar */}
         <div className="toolbar" style={{ marginBottom: 0, paddingTop: 10, borderTop: '1px solid var(--border)' }}>
           <div className="toolbar-group">
             <span style={{ fontSize: 13, fontWeight: 600 }}>{selectedIds.length} selected</span>
 
             {isOwner && (
               <>
-                <select className="select" style={{ width: 190 }} value={bulkTlId} onChange={(e) => setBulkTlId(e.target.value)}>
+                <select className="select" style={{ width: 185 }} value={bulkTlId} onChange={(e) => setBulkTlId(e.target.value)}>
                   <option value="">-- Assign to TL --</option>
                   {tls.filter((t) => t.is_active).map((t) => (
                     <option key={t.id} value={t.id}>{t.full_name} ({t.agent_code})</option>
@@ -418,17 +367,23 @@ export default function CasesTab({ user }) {
               </>
             )}
 
-            <select className="select" style={{ width: 210 }} value={bulkAgentId} onChange={(e) => setBulkAgentId(e.target.value)}>
+            <select className="select" style={{ width: 205 }} value={bulkAgentId} onChange={(e) => setBulkAgentId(e.target.value)}>
               <option value="">-- Assign to Agent --</option>
               {agents.filter((a) => a.is_active).map((a) => (
                 <option key={a.id} value={a.id}>
-                  {a.full_name} ({a.agent_code}) - {a.assigned_zone || 'Any'}
+                  {a.full_name} ({a.agent_code})
                 </option>
               ))}
             </select>
             <button className="btn btn-primary btn-sm" disabled={!selectedIds.length} onClick={handleBulkAssignAgent}>
               <UserCheck size={14} /> Assign Agent
             </button>
+
+            {isOwner && (
+              <button className="btn btn-danger btn-sm" disabled={!selectedIds.length} onClick={handleBulkDelete}>
+                <Trash2 size={14} /> Delete Selected
+              </button>
+            )}
           </div>
           <button className="btn btn-success btn-sm" onClick={handleAutoAssignZone}>
             <Wand2 size={14} /> Auto-Assign by Zone
@@ -436,7 +391,7 @@ export default function CasesTab({ user }) {
         </div>
       </div>
 
-      {/* Cases Table */}
+      {/* Clear Loan ID Table */}
       <div className="card">
         <div className="table-wrap">
           <table>
@@ -449,20 +404,22 @@ export default function CasesTab({ user }) {
                     onChange={toggleSelectAll}
                   />
                 </th>
-                <th>Loan Account / Borrower</th>
-                <th>Bank & Bucket</th>
-                <th>Area / Address</th>
-                <th>Overdue / Collected</th>
+                <th>Loan ID</th>
+                <th>Customer Name & Phone</th>
+                <th>Bank & DPD Bucket</th>
+                <th>Zone / Address</th>
+                <th>Overdue / Paid</th>
                 <th>Status & PTP</th>
-                <th>TL & Assigned Agent</th>
-                <th>Visits</th>
+                <th>TL Name</th>
+                <th>Agent Name</th>
+                <th>Actions</th>
               </tr>
             </thead>
             <tbody>
               {loading ? (
-                <tr><td colSpan={8}>Loading cases...</td></tr>
+                <tr><td colSpan={10}>Loading loan cases...</td></tr>
               ) : cases.length === 0 ? (
-                <tr><td colSpan={8} style={{ color: 'var(--text-muted)' }}>No cases match your filters.</td></tr>
+                <tr><td colSpan={10} style={{ color: 'var(--text-muted)' }}>No Loan IDs match your filters. Go to "Upload Loan Data" to add data.</td></tr>
               ) : cases.map((c) => (
                 <tr key={c.id} style={{ cursor: 'pointer' }} onClick={() => openCaseDetail(c.id)}>
                   <td onClick={(e) => e.stopPropagation()}>
@@ -473,8 +430,14 @@ export default function CasesTab({ user }) {
                     />
                   </td>
                   <td>
-                    <div style={{ fontWeight: 700, color: 'var(--primary)' }}>{c.borrower_name}</div>
-                    <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>{c.loan_account_no} · {c.phone}</div>
+                    <div style={{ fontWeight: 700, fontFamily: 'monospace', fontSize: 13, color: 'var(--primary)' }}>
+                      {c.loan_account_no}
+                    </div>
+                    <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>{c.product_type || 'Loan'}</div>
+                  </td>
+                  <td>
+                    <div style={{ fontWeight: 700 }}>{c.borrower_name}</div>
+                    <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>{c.phone || 'No phone'}</div>
                   </td>
                   <td>
                     <div style={{ fontWeight: 600 }}>{c.bank_nbfc || '—'}</div>
@@ -482,7 +445,7 @@ export default function CasesTab({ user }) {
                   </td>
                   <td>
                     <div style={{ fontWeight: 600 }}>{c.area_zone || c.city || '—'}</div>
-                    <div style={{ fontSize: 11, color: 'var(--text-muted)', maxWidth: 200, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                    <div style={{ fontSize: 11, color: 'var(--text-muted)', maxWidth: 180, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
                       {c.address} {c.pincode}
                     </div>
                   </td>
@@ -502,11 +465,16 @@ export default function CasesTab({ user }) {
                     )}
                   </td>
                   <td>
-                    {c.assigned_tl_name && (
-                      <div style={{ fontSize: 11, color: 'var(--warning)', fontWeight: 600 }}>
-                        TL: {c.assigned_tl_name}
+                    {c.assigned_tl_name ? (
+                      <div>
+                        <div style={{ fontWeight: 600, color: '#92400e' }}>{c.assigned_tl_name}</div>
+                        <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>{c.assigned_tl_code}</div>
                       </div>
+                    ) : (
+                      <span className="badge badge-gray">Unassigned</span>
                     )}
+                  </td>
+                  <td>
                     {c.assigned_agent_name ? (
                       <div>
                         <div style={{ fontWeight: 600 }}>{c.assigned_agent_name}</div>
@@ -516,8 +484,17 @@ export default function CasesTab({ user }) {
                       <span className="badge badge-gray">Unassigned</span>
                     )}
                   </td>
-                  <td>
-                    <span className="badge badge-gray">{c.visit_count || 0}</span>
+                  <td onClick={(e) => e.stopPropagation()}>
+                    <div style={{ display: 'flex', gap: 6 }}>
+                      <button className="btn btn-outline btn-sm" onClick={() => openCaseDetail(c.id)}>
+                        Open
+                      </button>
+                      {isOwner && (
+                        <button className="btn btn-danger btn-sm" onClick={(e) => handleDeleteSingle(c, e)} title="Delete Loan ID">
+                          <Trash2 size={13} />
+                        </button>
+                      )}
+                    </div>
                   </td>
                 </tr>
               ))}
@@ -526,161 +503,33 @@ export default function CasesTab({ user }) {
         </div>
       </div>
 
-      {/* Upload Excel/CSV Modal */}
-      {showImport && (
-        <div className="modal-backdrop" onClick={() => setShowImport(false)}>
-          <div className="modal" onClick={(e) => e.stopPropagation()}>
-            <div className="toolbar">
-              <h3 style={{ margin: 0 }}>Bulk Upload Loan Recovery Data</h3>
-              <button className="btn btn-outline btn-sm" onClick={() => setShowImport(false)}><X size={15} /></button>
-            </div>
-            <form onSubmit={handleImportSubmit}>
-              <div className="form-field" style={{ marginBottom: 12 }}>
-                <label>Excel (.xlsx / .xls) or CSV File</label>
-                <input
-                  type="file"
-                  accept=".xlsx,.xls,.csv"
-                  className="input"
-                  onChange={(e) => setImportFile(e.target.files?.[0] || null)}
-                  required
-                />
-              </div>
-              <div className="form-field" style={{ marginBottom: 12 }}>
-                <label>Batch Name (Optional)</label>
-                <input
-                  className="input"
-                  value={importBatch}
-                  onChange={(e) => setImportBatch(e.target.value)}
-                  placeholder="HDFC Dec Portfolio"
-                />
-              </div>
-              {isOwner && (
-                <div className="form-field" style={{ marginBottom: 12 }}>
-                  <label>Assign Entire Batch to Team Leader (Optional)</label>
-                  <select className="select" value={importTlId} onChange={(e) => setImportTlId(e.target.value)}>
-                    <option value="">Keep Unassigned / Use Agent Code</option>
-                    {tls.filter((t) => t.is_active).map((t) => (
-                      <option key={t.id} value={t.id}>{t.full_name} ({t.agent_code})</option>
-                    ))}
-                  </select>
-                </div>
-              )}
-              <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13, marginBottom: 16, cursor: 'pointer' }}>
-                <input
-                  type="checkbox"
-                  checked={autoAssignImport}
-                  onChange={(e) => setAutoAssignImport(e.target.checked)}
-                />
-                Automatically assign cases to agents matching Area / Zone
-              </label>
-              <div className="toolbar" style={{ marginBottom: 0 }}>
-                <button type="button" className="btn btn-outline" onClick={() => downloadWithAuth('/api/cases/template', 'loan_recovery_template.xlsx')}>
-                  Download Sample Template
-                </button>
-                <button type="submit" className="btn btn-primary" disabled={importing}>
-                  {importing ? 'Importing...' : 'Upload & Segregate'}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
-
-      {/* Manual Add Case Modal */}
-      {showAdd && (
-        <div className="modal-backdrop" onClick={() => setShowAdd(false)}>
-          <div className="modal modal-lg" onClick={(e) => e.stopPropagation()}>
-            <div className="toolbar">
-              <h3 style={{ margin: 0 }}>Add Loan Recovery Case</h3>
-              <button className="btn btn-outline btn-sm" onClick={() => setShowAdd(false)}><X size={15} /></button>
-            </div>
-            <form onSubmit={handleCreateCase}>
-              <div className="form-grid">
-                <div className="form-field">
-                  <label>Loan Account No (LAN) *</label>
-                  <input className="input" required value={newCase.loan_account_no} onChange={(e) => setNewCase({ ...newCase, loan_account_no: e.target.value })} />
-                </div>
-                <div className="form-field">
-                  <label>Borrower Name *</label>
-                  <input className="input" required value={newCase.borrower_name} onChange={(e) => setNewCase({ ...newCase, borrower_name: e.target.value })} />
-                </div>
-                <div className="form-field">
-                  <label>Phone</label>
-                  <input className="input" value={newCase.phone} onChange={(e) => setNewCase({ ...newCase, phone: e.target.value })} />
-                </div>
-                <div className="form-field">
-                  <label>Bank / NBFC Portfolio</label>
-                  <input className="input" value={newCase.bank_nbfc} onChange={(e) => setNewCase({ ...newCase, bank_nbfc: e.target.value })} placeholder="HDFC Bank / Bajaj" />
-                </div>
-                <div className="form-field">
-                  <label>Area / Zone</label>
-                  <input className="input" value={newCase.area_zone} onChange={(e) => setNewCase({ ...newCase, area_zone: e.target.value })} placeholder="South Zone" />
-                </div>
-                <div className="form-field">
-                  <label>City & Pincode</label>
-                  <div style={{ display: 'flex', gap: 6 }}>
-                    <input className="input" placeholder="City" value={newCase.city} onChange={(e) => setNewCase({ ...newCase, city: e.target.value })} />
-                    <input className="input" placeholder="Pincode" value={newCase.pincode} onChange={(e) => setNewCase({ ...newCase, pincode: e.target.value })} />
-                  </div>
-                </div>
-                <div className="form-field" style={{ gridColumn: '1 / -1' }}>
-                  <label>Full Address</label>
-                  <input className="input" value={newCase.address} onChange={(e) => setNewCase({ ...newCase, address: e.target.value })} />
-                </div>
-                <div className="form-field">
-                  <label>DPD Days</label>
-                  <input type="number" className="input" value={newCase.dpd_days} onChange={(e) => setNewCase({ ...newCase, dpd_days: e.target.value })} />
-                </div>
-                <div className="form-field">
-                  <label>Overdue Amount (₹)</label>
-                  <input type="number" className="input" value={newCase.overdue_amount} onChange={(e) => setNewCase({ ...newCase, overdue_amount: e.target.value })} />
-                </div>
-                <div className="form-field">
-                  <label>Total Outstanding (₹)</label>
-                  <input type="number" className="input" value={newCase.total_outstanding} onChange={(e) => setNewCase({ ...newCase, total_outstanding: e.target.value })} />
-                </div>
-                {isOwner && (
-                  <div className="form-field">
-                    <label>Assign to Team Leader (TL)</label>
-                    <select className="select" value={newCase.assigned_tl_id} onChange={(e) => setNewCase({ ...newCase, assigned_tl_id: e.target.value })}>
-                      <option value="">Unassigned</option>
-                      {tls.filter((t) => t.is_active).map((t) => (
-                        <option key={t.id} value={t.id}>{t.full_name} ({t.agent_code})</option>
-                      ))}
-                    </select>
-                  </div>
-                )}
-                <div className="form-field">
-                  <label>Assign to Agent</label>
-                  <select className="select" value={newCase.assigned_agent_id} onChange={(e) => setNewCase({ ...newCase, assigned_agent_id: e.target.value })}>
-                    <option value="">Unassigned</option>
-                    {agents.filter((a) => a.is_active).map((a) => (
-                      <option key={a.id} value={a.id}>{a.full_name} ({a.agent_code})</option>
-                    ))}
-                  </select>
-                </div>
-              </div>
-              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 16 }}>
-                <button type="button" className="btn btn-outline" onClick={() => setShowAdd(false)}>Cancel</button>
-                <button type="submit" className="btn btn-primary">Save Case</button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
-
       {/* Case Detail & CRM / Settlement Drawer */}
       {detailData && (
         <div className="drawer-backdrop" onClick={() => setDetailData(null)}>
           <div className="drawer" onClick={(e) => e.stopPropagation()}>
             <div className="toolbar">
               <div>
-                <h3 style={{ margin: 0 }}>{detailData.case.borrower_name}</h3>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                  <span className="badge badge-blue" style={{ fontFamily: 'monospace', fontSize: 12 }}>
+                    Loan ID: {detailData.case.loan_account_no}
+                  </span>
+                  <span className={`badge ${STATUS_BADGES[detailData.case.status] || 'badge-gray'}`}>
+                    {detailData.case.status}
+                  </span>
+                </div>
+                <h3 style={{ margin: '6px 0 2px' }}>{detailData.case.borrower_name}</h3>
                 <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>
-                  {detailData.case.loan_account_no} · {detailData.case.bank_nbfc} · Bucket {detailData.case.bucket_dpd}
+                  {detailData.case.bank_nbfc || 'Bank'} · Bucket {detailData.case.bucket_dpd} ({detailData.case.dpd_days} days)
                 </div>
               </div>
-              <button className="btn btn-outline btn-sm" onClick={() => setDetailData(null)}><X size={15} /></button>
+              <div style={{ display: 'flex', gap: 6 }}>
+                {isOwner && (
+                  <button className="btn btn-danger btn-sm" onClick={() => handleDeleteSingle(detailData.case)}>
+                    <Trash2 size={14} /> Delete Loan ID
+                  </button>
+                )}
+                <button className="btn btn-outline btn-sm" onClick={() => setDetailData(null)}><X size={15} /></button>
+              </div>
             </div>
 
             <div className="card" style={{ marginBottom: 14, background: 'var(--surface-muted)' }}>
@@ -689,13 +538,15 @@ export default function CasesTab({ user }) {
                 <div><strong>Overdue:</strong> {formatCurrency(detailData.case.overdue_amount)}</div>
                 <div><strong>Total POS:</strong> {formatCurrency(detailData.case.total_outstanding)}</div>
                 <div><strong>Collected:</strong> <span style={{ color: 'var(--success)', fontWeight: 700 }}>{formatCurrency(detailData.case.total_collected)}</span></div>
+                <div><strong>TL Name:</strong> {detailData.case.assigned_tl_name ? `${detailData.case.assigned_tl_name} (${detailData.case.assigned_tl_code})` : 'Unassigned'}</div>
+                <div><strong>Agent Name:</strong> {detailData.case.assigned_agent_name ? `${detailData.case.assigned_agent_name} (${detailData.case.assigned_agent_code})` : 'Unassigned'}</div>
                 <div style={{ gridColumn: '1 / -1' }}><strong>Address:</strong> {detailData.case.address}, {detailData.case.city} {detailData.case.pincode} ({detailData.case.area_zone})</div>
               </div>
 
               <div className="form-grid" style={{ marginTop: 12 }}>
                 {isOwner && (
                   <div className="form-field">
-                    <label>Team Leader (TL)</label>
+                    <label>Change TL Name</label>
                     <select
                       className="select"
                       value={detailData.case.assigned_tl_id || ''}
@@ -709,7 +560,7 @@ export default function CasesTab({ user }) {
                   </div>
                 )}
                 <div className="form-field">
-                  <label>Assigned Field Agent</label>
+                  <label>Change Agent Name</label>
                   <select
                     className="select"
                     value={detailData.case.assigned_agent_id || ''}

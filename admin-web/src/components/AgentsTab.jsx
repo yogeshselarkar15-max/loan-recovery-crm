@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { UserPlus, KeyRound, Edit3, X, ShieldCheck, ShieldOff } from 'lucide-react';
+import { UserPlus, KeyRound, Edit3, Trash2, X, ShieldCheck, ShieldOff } from 'lucide-react';
 import { apiRequest, formatCurrency, formatDateTime } from '../api';
 
 export default function AgentsTab({ user }) {
@@ -126,12 +126,32 @@ export default function AgentsTab({ user }) {
     }
   }
 
+  async function handleDeleteMember(member) {
+    if (!isOwner) return;
+    const roleLabel = member.role === 'tl' ? 'Team Leader (TL)' : 'Field Agent';
+    const extraWarn = member.role === 'agent'
+      ? ' Any visit logs by this agent will also be removed (loan cases stay unassigned).'
+      : ' Agents and cases under this TL will become unassigned.';
+    if (!window.confirm(`Permanently delete ${roleLabel} "${member.full_name}" (${member.agent_code})?${extraWarn}`)) {
+      return;
+    }
+    setError('');
+    setBanner('');
+    try {
+      const res = await apiRequest(`/api/agents/${member.id}`, { method: 'DELETE' });
+      setBanner(res.message);
+      await loadTeam();
+    } catch (err) {
+      setError(err.message);
+    }
+  }
+
   return (
     <div>
       <div className="toolbar">
         <div style={{ fontSize: 13, color: 'var(--text-muted)' }}>
           {isOwner
-            ? 'Create & manage Team Leader (TL) IDs and Field Agent IDs, Targets, Zones, and Access'
+            ? 'Create, edit, disable, or delete Team Leader (TL) IDs and Field Agent IDs'
             : `Create & manage Field Agent IDs under your Team (${user.agent_code})`}
         </div>
         <div className="toolbar-group">
@@ -162,25 +182,27 @@ export default function AgentsTab({ user }) {
             <table>
               <thead>
                 <tr>
-                  <th>TL ID & Name</th>
+                  <th>TL ID</th>
+                  <th>TL Name</th>
                   <th>Username</th>
                   <th>Zone</th>
                   <th>Team Size & Cases</th>
-                  <th>Monthly Target / Collected</th>
+                  <th>Target / Collected</th>
                   <th>Status</th>
                   <th>Actions</th>
                 </tr>
               </thead>
               <tbody>
                 {loading ? (
-                  <tr><td colSpan={7}>Loading Team Leaders...</td></tr>
+                  <tr><td colSpan={8}>Loading Team Leaders...</td></tr>
                 ) : tls.length === 0 ? (
-                  <tr><td colSpan={7} style={{ color: 'var(--text-muted)' }}>No Team Leaders yet. Click "Create TL ID" above.</td></tr>
+                  <tr><td colSpan={8} style={{ color: 'var(--text-muted)' }}>No Team Leaders yet. Click "Create TL ID" above.</td></tr>
                 ) : tls.map((t) => (
                   <tr key={t.id}>
+                    <td><code style={{ fontWeight: 700, color: '#92400e' }}>{t.agent_code}</code></td>
                     <td>
                       <div style={{ fontWeight: 700 }}>{t.full_name}</div>
-                      <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>{t.agent_code} · {t.phone || 'No phone'}</div>
+                      <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>{t.phone || 'No phone'}</div>
                     </td>
                     <td><code>{t.username}</code></td>
                     <td><span className="badge badge-amber">{t.assigned_zone || 'All Zones'}</span></td>
@@ -200,15 +222,18 @@ export default function AgentsTab({ user }) {
                       </span>
                     </td>
                     <td>
-                      <div style={{ display: 'flex', gap: 6 }}>
+                      <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
                         <button className="btn btn-outline btn-sm" onClick={() => openEdit(t)}>
-                          <Edit3 size={13} /> Edit / Key
+                          <Edit3 size={13} /> Edit
                         </button>
                         <button
-                          className={`btn btn-sm ${t.is_active ? 'btn-danger' : 'btn-success'}`}
+                          className={`btn btn-sm ${t.is_active ? 'btn-outline' : 'btn-success'}`}
                           onClick={() => toggleActive(t)}
                         >
                           {t.is_active ? <><ShieldOff size={13} /> Disable</> : <><ShieldCheck size={13} /> Enable</>}
+                        </button>
+                        <button className="btn btn-danger btn-sm" onClick={() => handleDeleteMember(t)} title="Delete TL ID">
+                          <Trash2 size={13} /> Delete
                         </button>
                       </div>
                     </td>
@@ -232,26 +257,28 @@ export default function AgentsTab({ user }) {
           <table>
             <thead>
               <tr>
-                <th>Agent ID & Name</th>
+                <th>Agent ID</th>
+                <th>Agent Name</th>
                 <th>Username</th>
-                {isOwner && <th>Reports To (TL)</th>}
+                {isOwner && <th>TL Name</th>}
                 <th>Assigned Zone</th>
                 <th>Cases & Overdue</th>
-                <th>Visits / Target vs Collected</th>
-                <th>Status & Last Ping</th>
+                <th>Visits / Collected</th>
+                <th>Status</th>
                 <th>Actions</th>
               </tr>
             </thead>
             <tbody>
               {loading ? (
-                <tr><td colSpan={isOwner ? 8 : 7}>Loading agents...</td></tr>
+                <tr><td colSpan={isOwner ? 9 : 8}>Loading agents...</td></tr>
               ) : agents.length === 0 ? (
-                <tr><td colSpan={isOwner ? 8 : 7} style={{ color: 'var(--text-muted)' }}>No agents created yet. Click "Create Agent ID" to add your field team.</td></tr>
+                <tr><td colSpan={isOwner ? 9 : 8} style={{ color: 'var(--text-muted)' }}>No agents created yet. Click "Create Agent ID" to add your field team.</td></tr>
               ) : agents.map((a) => (
                 <tr key={a.id}>
+                  <td><code style={{ fontWeight: 700, color: 'var(--primary)' }}>{a.agent_code}</code></td>
                   <td>
                     <div style={{ fontWeight: 700 }}>{a.full_name}</div>
-                    <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>{a.agent_code} · {a.phone || 'No phone'}</div>
+                    <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>{a.phone || 'No phone'}</div>
                   </td>
                   <td><code>{a.username}</code></td>
                   {isOwner && (
@@ -276,23 +303,28 @@ export default function AgentsTab({ user }) {
                   </td>
                   <td>
                     <span className={`badge ${a.is_active ? (a.is_on_duty ? 'badge-green' : 'badge-amber') : 'badge-red'}`}>
-                      {!a.is_active ? 'Disabled' : a.is_on_duty ? 'Active · On Duty' : 'Active · Off Duty'}
+                      {!a.is_active ? 'Disabled' : a.is_on_duty ? 'On Duty' : 'Off Duty'}
                     </span>
                     <div style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 2 }}>
                       {a.last_ping_at ? formatDateTime(a.last_ping_at) : 'Never logged in'}
                     </div>
                   </td>
                   <td>
-                    <div style={{ display: 'flex', gap: 6 }}>
+                    <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
                       <button className="btn btn-outline btn-sm" onClick={() => openEdit(a)} title="Edit / Reset Password">
-                        <Edit3 size={13} /> Edit / Key
+                        <Edit3 size={13} /> Edit
                       </button>
                       <button
-                        className={`btn btn-sm ${a.is_active ? 'btn-danger' : 'btn-success'}`}
+                        className={`btn btn-sm ${a.is_active ? 'btn-outline' : 'btn-success'}`}
                         onClick={() => toggleActive(a)}
                       >
                         {a.is_active ? <><ShieldOff size={13} /> Disable</> : <><ShieldCheck size={13} /> Enable</>}
                       </button>
+                      {isOwner && (
+                        <button className="btn btn-danger btn-sm" onClick={() => handleDeleteMember(a)} title="Delete Agent ID">
+                          <Trash2 size={13} /> Delete
+                        </button>
+                      )}
                     </div>
                   </td>
                 </tr>
@@ -315,7 +347,7 @@ export default function AgentsTab({ user }) {
             <form onSubmit={handleCreate}>
               <div className="form-grid">
                 <div className="form-field">
-                  <label>{form.role === 'tl' ? 'TL Code *' : 'Agent Code *'}</label>
+                  <label>{form.role === 'tl' ? 'TL ID Code *' : 'Agent ID Code *'}</label>
                   <input
                     className="input"
                     required

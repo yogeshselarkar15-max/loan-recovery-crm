@@ -2,7 +2,7 @@ const express = require('express');
 const multer = require('multer');
 const XLSX = require('xlsx');
 const { queryAll, queryGet, queryInsert, queryRun, sqlDate, sqlToday } = require('../db');
-const { authenticate, requireOwnerOrTL, isOwner, isTL, isAgent } = require('../middleware/auth');
+const { authenticate, requireAdmin, requireOwnerOrTL, isOwner, isTL, isAgent } = require('../middleware/auth');
 const { asyncHandler } = require('../utils/asyncHandler');
 
 const router = express.Router();
@@ -609,6 +609,21 @@ router.post('/bulk-assign', authenticate, requireOwnerOrTL, asyncHandler(async (
   res.json({ message: `Updated ${cleanIds.length} cases`, count: cleanIds.length });
 }));
 
+// POST /api/cases/bulk-delete — Owner permanently deletes selected loan cases
+router.post('/bulk-delete', authenticate, requireAdmin, asyncHandler(async (req, res) => {
+  const { case_ids } = req.body || {};
+  if (!Array.isArray(case_ids) || !case_ids.length) {
+    return res.status(400).json({ error: 'Select at least one loan case to delete' });
+  }
+  const cleanIds = case_ids.map(Number).filter(Number.isFinite);
+  if (!cleanIds.length) {
+    return res.status(400).json({ error: 'Invalid case IDs' });
+  }
+  const placeholders = cleanIds.map(() => '?').join(',');
+  const result = await queryRun(`DELETE FROM loan_cases WHERE id IN (${placeholders})`, cleanIds);
+  res.json({ message: `Deleted ${result.changes} loan case(s) permanently`, deletedCount: result.changes });
+}));
+
 // GET /api/cases/:id — single case detail with visits & CRM activity timeline
 router.get('/:id', authenticate, asyncHandler(async (req, res) => {
   const id = Number(req.params.id);
@@ -740,6 +755,17 @@ router.patch('/:id', authenticate, asyncHandler(async (req, res) => {
 
   const updated = await queryGet('SELECT * FROM loan_cases WHERE id = ?', [id]);
   res.json({ case: updated });
+}));
+
+// DELETE /api/cases/:id — Owner permanently deletes a single loan case
+router.delete('/:id', authenticate, requireAdmin, asyncHandler(async (req, res) => {
+  const id = Number(req.params.id);
+  const existing = await queryGet('SELECT id, loan_account_no, borrower_name FROM loan_cases WHERE id = ?', [id]);
+  if (!existing) {
+    return res.status(404).json({ error: 'Loan case not found' });
+  }
+  await queryRun('DELETE FROM loan_cases WHERE id = ?', [id]);
+  res.json({ message: `Loan ID ${existing.loan_account_no} deleted permanently`, deletedId: id });
 }));
 
 // POST /api/cases/:id/activities — log CRM call, note, or follow-up

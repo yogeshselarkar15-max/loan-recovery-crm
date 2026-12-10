@@ -269,6 +269,30 @@ async function run() {
     assert.equal(tl1Summary.kpis.total_cases, 1);
     assert.equal(tl1Summary.teamPerformance.length, 1);
 
+    // 8. Delete RBAC checks: TL cannot delete cases or agents, Owner can delete Loan IDs, Agent IDs, and TL IDs
+    const tlDelCaseAttempt = await fetch(`${BASE_URL}/api/cases/${c1.case.id}`, { method: 'DELETE', headers: tl1Auth });
+    assert.equal(tlDelCaseAttempt.status, 403);
+
+    const tlDelAgentAttempt = await fetch(`${BASE_URL}/api/agents/${ag1.id}`, { method: 'DELETE', headers: tl1Auth });
+    assert.equal(tlDelAgentAttempt.status, 403);
+
+    const ownerDelCase = await fetch(`${BASE_URL}/api/cases/${c2.case.id}`, { method: 'DELETE', headers: ownerAuth });
+    assert.equal(ownerDelCase.status, 200);
+
+    const ownerBulkDel = await fetch(`${BASE_URL}/api/cases/bulk-delete`, {
+      method: 'POST',
+      headers: { ...ownerAuth, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ case_ids: [c1.case.id] }),
+    });
+    assert.equal(ownerBulkDel.status, 200);
+    assert.equal((await ownerBulkDel.json()).deletedCount, 1);
+
+    const ownerDelAgent = await fetch(`${BASE_URL}/api/agents/${ag1.id}`, { method: 'DELETE', headers: ownerAuth });
+    assert.equal(ownerDelAgent.status, 200);
+
+    const ownerDelTl = await fetch(`${BASE_URL}/api/agents/${tl1.id}`, { method: 'DELETE', headers: ownerAuth });
+    assert.equal(ownerDelTl.status, 200);
+
     console.log('ALL OWNER-TL-AGENT RBAC & E2E TESTS PASSED!');
   } finally {
     serverProc.kill();

@@ -1,6 +1,15 @@
 import React, { useEffect, useState } from 'react';
-import { Sparkles, MapPin, Camera, RefreshCw } from 'lucide-react';
-import { apiRequest, formatCurrency, formatDateTime } from '../api';
+import {
+  Sparkles,
+  RefreshCw,
+  FolderKanban,
+  Upload,
+  Users,
+  MapPinned,
+  Camera,
+  ArrowRight,
+} from 'lucide-react';
+import { apiRequest, formatCurrency } from '../api';
 
 export default function DashboardTab({ user, onNavigate }) {
   const [data, setData] = useState(null);
@@ -46,7 +55,54 @@ export default function DashboardTab({ user, onNavigate }) {
   if (loading && !data) return <div className="card">Loading dashboard...</div>;
   if (error) return <div className="error-box">{error}</div>;
 
-  const { kpis, byBank, byBucket, ptpQueue, recentVisits, teamPerformance = [] } = data;
+  const { kpis } = data;
+  const totalPool = (Number(kpis.total_overdue) || 0) + (Number(kpis.total_collected) || 0);
+  const recoveryPct = totalPool > 0 ? Math.round(((Number(kpis.total_collected) || 0) / totalPool) * 100) : 0;
+
+  const quickSections = [
+    {
+      id: 'cases',
+      title: 'Loan IDs & Data Segregation',
+      desc: 'View Loan IDs, Customer Names, TL Names, Agent Names, filter & assign or delete data',
+      icon: FolderKanban,
+      color: '#2563eb',
+      stat: `${kpis.total_cases} Loan IDs`,
+    },
+    {
+      id: 'upload',
+      title: 'Upload Loan Data',
+      desc: 'Bulk upload Excel / CSV sheets or add individual Loan IDs manually',
+      icon: Upload,
+      color: '#059669',
+      stat: `${kpis.unassigned_cases} Unassigned`,
+    },
+    {
+      id: 'agents',
+      title: isOwner ? 'TLs & Agent IDs' : 'My Team Agents',
+      desc: isOwner
+        ? 'Create, edit, disable, or delete Team Leader (TL) & Field Agent IDs'
+        : 'Manage Field Agent IDs and targets in your team',
+      icon: Users,
+      color: '#d97706',
+      stat: `${kpis.active_agents} Active Agents`,
+    },
+    {
+      id: 'tracking',
+      title: 'Live Agent Map',
+      desc: 'Track real-time field GPS locations, today’s routes & visit pins',
+      icon: MapPinned,
+      color: '#7c3aed',
+      stat: `${kpis.on_duty_agents} On Duty Now`,
+    },
+    {
+      id: 'visits',
+      title: 'Visit Photos & Receipts',
+      desc: 'Verify geotagged visit photos, collection amounts & receipts',
+      icon: Camera,
+      color: '#0891b2',
+      stat: `${kpis.visits_today} Visits Today`,
+    },
+  ];
 
   return (
     <div>
@@ -54,8 +110,8 @@ export default function DashboardTab({ user, onNavigate }) {
         <div className="toolbar-group">
           <span style={{ color: 'var(--text-muted)', fontSize: 13 }}>
             {isOwner
-              ? 'Company-wide LOS recovery overview across all Team Leaders & Field Agents'
-              : `Team Leader (${user.agent_code}) recovery performance & operations`}
+              ? 'Executive Dashboard — click any metric or card below to open details'
+              : `Team Leader (${user.agent_code}) Dashboard — click any section to manage your team`}
           </span>
         </div>
         <div className="toolbar-group">
@@ -74,28 +130,29 @@ export default function DashboardTab({ user, onNavigate }) {
 
       {message && <div className="success-box">{message}</div>}
 
+      {/* Clean KPI Overview Cards */}
       <div className="kpi-grid">
-        <div className="card">
-          <div className="kpi-label">Total Cases</div>
+        <div className="card" style={{ cursor: 'pointer' }} onClick={() => onNavigate('cases')}>
+          <div className="kpi-label">Total Loan IDs</div>
           <div className="kpi-value">{kpis.total_cases}</div>
-          <div className="kpi-sub">{kpis.unassigned_cases} unassigned to agent</div>
+          <div className="kpi-sub">{kpis.unassigned_cases} unassigned</div>
         </div>
-        <div className="card">
-          <div className="kpi-label">Total Overdue Pool</div>
+        <div className="card" style={{ cursor: 'pointer' }} onClick={() => onNavigate('cases')}>
+          <div className="kpi-label">Pending Overdue</div>
           <div className="kpi-value">{formatCurrency(kpis.total_overdue)}</div>
-          <div className="kpi-sub">POS: {formatCurrency(kpis.total_outstanding)}</div>
+          <div className="kpi-sub">Total POS: {formatCurrency(kpis.total_outstanding)}</div>
         </div>
-        <div className="card">
-          <div className="kpi-label">Total Collected</div>
+        <div className="card" style={{ cursor: 'pointer' }} onClick={() => onNavigate('visits')}>
+          <div className="kpi-label">Total Recovered</div>
           <div className="kpi-value" style={{ color: 'var(--success)' }}>{formatCurrency(kpis.total_collected)}</div>
-          <div className="kpi-sub">Today: {formatCurrency(kpis.collected_today)}</div>
+          <div className="kpi-sub">Today: {formatCurrency(kpis.collected_today)} ({recoveryPct}% pool)</div>
         </div>
-        <div className="card">
-          <div className="kpi-label">Agents & Visits</div>
+        <div className="card" style={{ cursor: 'pointer' }} onClick={() => onNavigate('tracking')}>
+          <div className="kpi-label">Agents On Field</div>
           <div className="kpi-value">{kpis.on_duty_agents} / {kpis.active_agents}</div>
-          <div className="kpi-sub">{kpis.visits_today} visits logged today</div>
+          <div className="kpi-sub">{kpis.visits_today} visits today</div>
         </div>
-        <div className="card">
+        <div className="card" style={{ cursor: 'pointer' }} onClick={() => onNavigate('cases')}>
           <div className="kpi-label">PTP & Settlements</div>
           <div className="kpi-value" style={{ color: kpis.ptp_overdue > 0 ? 'var(--danger)' : 'var(--warning)' }}>
             {kpis.ptp_due_today} PTP Today
@@ -106,220 +163,47 @@ export default function DashboardTab({ user, onNavigate }) {
         </div>
       </div>
 
-      {/* Team Leader / Agent Target vs Recovery Performance */}
-      <div className="card" style={{ marginBottom: 16 }}>
-        <div className="toolbar" style={{ marginBottom: 10 }}>
-          <strong>{isOwner ? 'Team Leader (TL) Target vs Recovery' : 'My Team Agents Target vs Recovery'}</strong>
-          <button className="btn btn-outline btn-sm" onClick={() => onNavigate('agents')}>
-            {isOwner ? 'Manage TLs & Agents' : 'Manage My Agents'}
-          </button>
+      {/* Recovery Progress Bar */}
+      <div className="card" style={{ marginBottom: 20 }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 13, fontWeight: 600, marginBottom: 8 }}>
+          <span>Overall Recovery Progress</span>
+          <span style={{ color: 'var(--success)' }}>{recoveryPct}% Recovered</span>
         </div>
-        <div className="table-wrap">
-          <table>
-            <thead>
-              <tr>
-                <th>{isOwner ? 'Team Leader' : 'Field Agent'}</th>
-                <th>Zone</th>
-                {isOwner ? <th>Agents</th> : <th>Visits Today</th>}
-                <th>Cases</th>
-                <th>Overdue</th>
-                <th>Monthly Target</th>
-                <th>Collected</th>
-                <th>Target %</th>
-              </tr>
-            </thead>
-            <tbody>
-              {teamPerformance.length === 0 ? (
-                <tr>
-                  <td colSpan={8} style={{ color: 'var(--text-muted)' }}>
-                    {isOwner ? 'No Team Leaders created yet.' : 'No Agents assigned to your team yet.'}
-                  </td>
-                </tr>
-              ) : teamPerformance.map((row) => {
-                const pct = row.monthly_target > 0
-                  ? Math.min(100, Math.round((row.collected / row.monthly_target) * 100))
-                  : 0;
-                return (
-                  <tr key={row.id}>
-                    <td>
-                      <div style={{ fontWeight: 700 }}>{row.full_name}</div>
-                      <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>{row.agent_code}</div>
-                    </td>
-                    <td>{row.assigned_zone || 'All'}</td>
-                    <td>{isOwner ? row.agents_count : row.visits_today}</td>
-                    <td>{row.cases_count}</td>
-                    <td>{formatCurrency(row.overdue)}</td>
-                    <td>{formatCurrency(row.monthly_target)}</td>
-                    <td style={{ color: 'var(--success)', fontWeight: 700 }}>{formatCurrency(row.collected)}</td>
-                    <td>
-                      <span className={`badge ${pct >= 75 ? 'badge-green' : pct >= 35 ? 'badge-amber' : 'badge-gray'}`}>
-                        {row.monthly_target > 0 ? `${pct}%` : 'No Target'}
-                      </span>
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
+        <div style={{ height: 10, background: '#e2e8f0', borderRadius: 999, overflow: 'hidden' }}>
+          <div style={{ width: `${recoveryPct}%`, height: '100%', background: 'linear-gradient(90deg, #2563eb, #059669)' }} />
         </div>
       </div>
 
-      <div className="grid-2">
-        <div className="card">
-          <div className="toolbar" style={{ marginBottom: 10 }}>
-            <strong>Segregation by Bank / NBFC</strong>
-            <button className="btn btn-outline btn-sm" onClick={() => onNavigate('cases')}>View Cases</button>
-          </div>
-          <div className="table-wrap">
-            <table>
-              <thead>
-                <tr>
-                  <th>Bank / Portfolio</th>
-                  <th>Cases</th>
-                  <th>Overdue</th>
-                  <th>Collected</th>
-                </tr>
-              </thead>
-              <tbody>
-                {byBank.length === 0 ? (
-                  <tr><td colSpan={4} style={{ color: 'var(--text-muted)' }}>No cases yet.</td></tr>
-                ) : byBank.map((b) => (
-                  <tr key={b.label}>
-                    <td><strong>{b.label}</strong></td>
-                    <td>{b.count}</td>
-                    <td>{formatCurrency(b.overdue)}</td>
-                    <td style={{ color: 'var(--success)', fontWeight: 600 }}>{formatCurrency(b.collected)}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </div>
-
-        <div className="card">
-          <div className="toolbar" style={{ marginBottom: 10 }}>
-            <strong>Segregation by DPD Bucket</strong>
-            <button className="btn btn-outline btn-sm" onClick={() => onNavigate('cases')}>Assign Cases</button>
-          </div>
-          <div className="table-wrap">
-            <table>
-              <thead>
-                <tr>
-                  <th>Bucket (DPD)</th>
-                  <th>Cases</th>
-                  <th>Overdue</th>
-                  <th>Collected</th>
-                </tr>
-              </thead>
-              <tbody>
-                {byBucket.length === 0 ? (
-                  <tr><td colSpan={4} style={{ color: 'var(--text-muted)' }}>No bucket data yet.</td></tr>
-                ) : byBucket.map((b) => (
-                  <tr key={b.label}>
-                    <td><span className="badge badge-blue">{b.label}</span></td>
-                    <td>{b.count}</td>
-                    <td>{formatCurrency(b.overdue)}</td>
-                    <td style={{ color: 'var(--success)', fontWeight: 600 }}>{formatCurrency(b.collected)}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </div>
+      {/* Clean Navigation Hub Cards */}
+      <div style={{ fontSize: 12, fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase', marginBottom: 10 }}>
+        Open Sections
       </div>
-
-      <div className="grid-2">
-        <div className="card">
-          <div className="toolbar" style={{ marginBottom: 10 }}>
-            <strong>PTP & Follow-Up Queue</strong>
-          </div>
-          <div className="table-wrap">
-            <table>
-              <thead>
-                <tr>
-                  <th>Borrower</th>
-                  <th>PTP Date</th>
-                  <th>Amount</th>
-                  <th>Agent</th>
-                </tr>
-              </thead>
-              <tbody>
-                {ptpQueue.length === 0 ? (
-                  <tr><td colSpan={4} style={{ color: 'var(--text-muted)' }}>No pending PTPs.</td></tr>
-                ) : ptpQueue.map((p) => (
-                  <tr key={p.id}>
-                    <td>
-                      <div style={{ fontWeight: 600 }}>{p.borrower_name}</div>
-                      <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>{p.loan_account_no}</div>
-                    </td>
-                    <td><span className="badge badge-amber">{p.ptp_date}</span></td>
-                    <td>{formatCurrency(p.ptp_amount || p.overdue_amount)}</td>
-                    <td>{p.agent_name || 'Unassigned'}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </div>
-
-        <div className="card">
-          <div className="toolbar" style={{ marginBottom: 10 }}>
-            <strong>Recent Field Visits (Photo & GPS)</strong>
-            <button className="btn btn-outline btn-sm" onClick={() => onNavigate('visits')}>All Visits</button>
-          </div>
-          <div className="table-wrap">
-            <table>
-              <thead>
-                <tr>
-                  <th>Photo</th>
-                  <th>Borrower / Agent</th>
-                  <th>Status</th>
-                  <th>GPS / Time</th>
-                </tr>
-              </thead>
-              <tbody>
-                {recentVisits.length === 0 ? (
-                  <tr><td colSpan={4} style={{ color: 'var(--text-muted)' }}>No field visits logged yet.</td></tr>
-                ) : recentVisits.map((v) => (
-                  <tr key={v.id}>
-                    <td>
-                      {v.photo_path ? (
-                        <img src={v.photo_path} alt="Visit" className="visit-thumb" />
-                      ) : (
-                        <span className="badge badge-gray"><Camera size={12} /> No Photo</span>
-                      )}
-                    </td>
-                    <td>
-                      <div style={{ fontWeight: 600 }}>{v.borrower_name}</div>
-                      <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>By {v.agent_name} ({v.agent_code})</div>
-                    </td>
-                    <td>
-                      <span className="badge badge-blue">{v.visit_status}</span>
-                      {v.collected_amount > 0 && (
-                        <div style={{ fontSize: 11, color: 'var(--success)', fontWeight: 600 }}>
-                          +{formatCurrency(v.collected_amount)} {v.receipt_no ? `(${v.receipt_no})` : ''}
-                        </div>
-                      )}
-                    </td>
-                    <td style={{ fontSize: 11 }}>
-                      <div>{formatDateTime(v.visited_at)}</div>
-                      {v.latitude && v.longitude && (
-                        <a
-                          href={`https://maps.google.com/?q=${v.latitude},${v.longitude}`}
-                          target="_blank"
-                          rel="noreferrer"
-                          style={{ color: 'var(--primary)', display: 'inline-flex', alignItems: 'center', gap: 3 }}
-                        >
-                          <MapPin size={11} /> Map
-                        </a>
-                      )}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </div>
+      <div className="kpi-grid" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))' }}>
+        {quickSections.map((sec) => {
+          const Icon = sec.icon;
+          return (
+            <div
+              key={sec.id}
+              className="card"
+              style={{ cursor: 'pointer', display: 'flex', flexDirection: 'column', justifyContent: 'space-between', gap: 12 }}
+              onClick={() => onNavigate(sec.id)}
+            >
+              <div>
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8 }}>
+                  <div style={{ width: 38, height: 38, borderRadius: 9, background: `${sec.color}18`, color: sec.color, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                    <Icon size={20} />
+                  </div>
+                  <span className="badge badge-gray">{sec.stat}</span>
+                </div>
+                <div style={{ fontWeight: 700, fontSize: 15, marginBottom: 4 }}>{sec.title}</div>
+                <div style={{ fontSize: 12, color: 'var(--text-muted)', lineHeight: 1.45 }}>{sec.desc}</div>
+              </div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 4, fontSize: 12, fontWeight: 700, color: sec.color }}>
+                Open <ArrowRight size={14} />
+              </div>
+            </div>
+          );
+        })}
       </div>
     </div>
   );

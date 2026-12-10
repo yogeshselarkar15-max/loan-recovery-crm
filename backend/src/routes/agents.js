@@ -1,7 +1,7 @@
 const express = require('express');
 const { queryAll, queryGet, queryInsert, queryRun, sqlDate, sqlToday } = require('../db');
 const { hashPassword } = require('../utils/password');
-const { authenticate, requireOwnerOrTL, isOwner, isTL } = require('../middleware/auth');
+const { authenticate, requireAdmin, requireOwnerOrTL, isOwner, isTL } = require('../middleware/auth');
 const { asyncHandler } = require('../utils/asyncHandler');
 
 const router = express.Router();
@@ -178,6 +178,24 @@ router.patch('/:id', authenticate, requireOwnerOrTL, asyncHandler(async (req, re
   );
 
   res.json({ agent: updated, user: updated });
+}));
+
+// DELETE /api/agents/:id — Owner permanently deletes a TL or Agent ID
+router.delete('/:id', authenticate, requireAdmin, asyncHandler(async (req, res) => {
+  const id = Number(req.params.id);
+  if (id === req.user.id) {
+    return res.status(400).json({ error: 'Cannot delete your own Owner account' });
+  }
+  const existing = await queryGet("SELECT id, agent_code, full_name, role FROM users WHERE id = ? AND role IN ('tl', 'agent')", [id]);
+  if (!existing) {
+    return res.status(404).json({ error: 'Team Leader or Agent not found' });
+  }
+
+  await queryRun('DELETE FROM users WHERE id = ?', [id]);
+  res.json({
+    message: `${existing.role === 'tl' ? 'Team Leader' : 'Agent'} ${existing.full_name} (${existing.agent_code}) deleted permanently`,
+    deletedId: id,
+  });
 }));
 
 module.exports = router;

@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import {
   LayoutDashboard,
   FolderKanban,
+  Upload,
   MapPinned,
   Camera,
   Users,
@@ -12,6 +13,7 @@ import { clearAuth, getStoredUser, getToken } from './api';
 import LoginPage from './components/LoginPage';
 import DashboardTab from './components/DashboardTab';
 import CasesTab from './components/CasesTab';
+import UploadTab from './components/UploadTab';
 import LiveTrackingTab from './components/LiveTrackingTab';
 import VisitsTab from './components/VisitsTab';
 import AgentsTab from './components/AgentsTab';
@@ -32,11 +34,12 @@ export default function App() {
   const isOwner = user.role === 'admin' || user.role === 'owner';
 
   const navItems = [
-    { id: 'dashboard', label: isOwner ? 'Owner LOS Dashboard' : 'TL Team Dashboard', icon: LayoutDashboard },
-    { id: 'cases', label: 'Loan Data & Segregation', icon: FolderKanban },
+    { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
+    { id: 'cases', label: 'Loan IDs & Data', icon: FolderKanban },
+    { id: 'upload', label: 'Upload Loan Data', icon: Upload },
+    { id: 'agents', label: isOwner ? 'TLs & Agent IDs' : 'My Team Agents', icon: Users },
     { id: 'tracking', label: 'Live Agent Map', icon: MapPinned },
     { id: 'visits', label: 'Visit Photos & Receipts', icon: Camera },
-    { id: 'agents', label: isOwner ? 'TLs & Agents (IDs)' : 'My Team Agents', icon: Users },
   ];
 
   const currentNav = navItems.find((n) => n.id === activeTab) || navItems[0];
@@ -94,7 +97,8 @@ export default function App() {
 
         <main className="content">
           {activeTab === 'dashboard' && <DashboardTab user={user} onNavigate={setActiveTab} />}
-          {activeTab === 'cases' && <CasesTab user={user} />}
+          {activeTab === 'cases' && <CasesTab user={user} onNavigate={setActiveTab} />}
+          {activeTab === 'upload' && <UploadTab user={user} onNavigate={setActiveTab} />}
           {activeTab === 'tracking' && <LiveTrackingTab user={user} />}
           {activeTab === 'visits' && <VisitsTab user={user} />}
           {activeTab === 'agents' && <AgentsTab user={user} />}
