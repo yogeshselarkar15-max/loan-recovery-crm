@@ -87,7 +87,7 @@ app.get('/download', (req, res) => {
 <body>
   <div class="card">
     <div class="top">
-      <div class="icon">RT</div>
+      <img src="/icon.png" alt="RecoverTrack" style="width:62px;height:62px;border-radius:16px;object-fit:cover;flex-shrink:0;" />
       <div>
         <h1>RecoverTrack Agent</h1>
         <div class="sub">Official Field Loan Recovery App · v1.0.0</div>
