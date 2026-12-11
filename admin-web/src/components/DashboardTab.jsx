@@ -7,7 +7,9 @@ import {
   Users,
   MapPinned,
   Camera,
+  Smartphone,
   ArrowRight,
+  Copy,
 } from 'lucide-react';
 import { apiRequest, formatCurrency } from '../api';
 
@@ -204,6 +206,47 @@ export default function DashboardTab({ user, onNavigate }) {
             </div>
           );
         })}
+
+        {/* Agent Android App (.apk) Download Card */}
+        <div
+          className="card"
+          style={{ display: 'flex', flexDirection: 'column', justifyContent: 'space-between', gap: 12, borderColor: '#bbf7d0', background: '#f0fdf4' }}
+        >
+          <div>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8 }}>
+              <div style={{ width: 38, height: 38, borderRadius: 9, background: '#05966920', color: '#059669', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                <Smartphone size={20} />
+              </div>
+              <span className="badge badge-green">Android APK</span>
+            </div>
+            <div style={{ fontWeight: 700, fontSize: 15, marginBottom: 4 }}>Agent Mobile App (.apk)</div>
+            <div style={{ fontSize: 12, color: 'var(--text-muted)', lineHeight: 1.45 }}>
+              Download or share the Android app link with your field agents on WhatsApp
+            </div>
+          </div>
+          <div style={{ display: 'flex', gap: 8 }}>
+            <a
+              href="/download"
+              target="_blank"
+              rel="noreferrer"
+              className="btn btn-success btn-sm"
+              style={{ textDecoration: 'none' }}
+            >
+              Download APK <ArrowRight size={13} />
+            </a>
+            <button
+              type="button"
+              className="btn btn-outline btn-sm"
+              onClick={() => {
+                const url = `${window.location.origin}/download`;
+                navigator.clipboard?.writeText(url);
+                setMessage(`Copied Agent App link: ${url}`);
+              }}
+            >
+              <Copy size={13} /> Copy Link
+            </button>
+          </div>
+        </div>
       </div>
     </div>
   );

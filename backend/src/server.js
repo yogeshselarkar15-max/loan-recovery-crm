@@ -59,7 +59,7 @@ app.use('/api/dashboard', dashboardRoutes);
 
 // Free Agent Android APK Download Page (Play Store-like shareable link)
 app.get('/download', (req, res) => {
-  const apkUrl = process.env.AGENT_APK_URL || 'https://expo.dev/artifacts/eas/xFODnVcFggsz-6rCtTP9KqhaRz5WaqbClIn0C1A3Dns.apk';
+  const apkUrl = process.env.AGENT_APK_URL || 'https://expo.dev/artifacts/eas/fDrvo4Ay5JXB0HJ77mHrfz__TARIzeY_rCG75YWzLXk.apk';
   res.setHeader('Content-Type', 'text/html; charset=utf-8');
   res.send(`<!DOCTYPE html>
 <html lang="en">
