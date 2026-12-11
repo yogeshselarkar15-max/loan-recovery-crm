@@ -364,6 +364,19 @@ async function run() {
     assert.ok(brokenRes.cases[0].broken_ptp_days >= 7);
     assert.equal(brokenRes.cases[0].escalation_level, 'Critical (Owner)');
 
+    // HRMS 360 Profile checks: TL1 views Agent1 full profile, blocked from Agent2; Owner views TL1 profile
+    const ag1Prof = await fetch(`${BASE_URL}/api/agents/${ag1.id}/profile`, { headers: tl1Auth }).then((r) => r.json());
+    assert.equal(ag1Prof.member.id, ag1.id);
+    assert.ok(ag1Prof.attendance.length >= 1);
+    assert.ok(ag1Prof.visits.length >= 2);
+
+    const tl1ForbiddenProf = await fetch(`${BASE_URL}/api/agents/${ag2.id}/profile`, { headers: tl1Auth });
+    assert.equal(tl1ForbiddenProf.status, 403);
+
+    const tl1Prof = await fetch(`${BASE_URL}/api/agents/${tl1.id}/profile`, { headers: ownerAuth }).then((r) => r.json());
+    assert.equal(tl1Prof.member.role, 'tl');
+    assert.equal(tl1Prof.team_members.length, 1);
+
     // 8. Delete RBAC checks: TL cannot delete cases or agents, Owner can delete Loan IDs, Agent IDs, and TL IDs
     const tlDelCaseAttempt = await fetch(`${BASE_URL}/api/cases/${c1.case.id}`, { method: 'DELETE', headers: tl1Auth });
     assert.equal(tlDelCaseAttempt.status, 403);
