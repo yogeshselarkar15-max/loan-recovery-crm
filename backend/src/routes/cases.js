@@ -4,6 +4,7 @@ const XLSX = require('xlsx');
 const { queryAll, queryGet, queryInsert, queryRun, sqlDate, sqlToday } = require('../db');
 const { authenticate, requireAdmin, requireOwnerOrTL, isOwner, isTL, isAgent } = require('../middleware/auth');
 const { asyncHandler } = require('../utils/asyncHandler');
+const { haversineKm, geocodeAreaCached } = require('../utils/geo');
 
 const router = express.Router();
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 15 * 1024 * 1024 } });
@@ -16,6 +17,23 @@ function computeBucket(dpdDays, rawBucket) {
   if (dpd <= 60) return '31-60';
   if (dpd <= 90) return '61-90';
   return '90+';
+}
+
+function enrichCaseAlerts(c) {
+  let brokenPtpDays = 0;
+  let escalationLevel = '';
+  if (c.ptp_date && !['Collected', 'Closed'].includes(c.status)) {
+    const todayStr = new Date(Date.now() + 5.5 * 60 * 60 * 1000).toISOString().slice(0, 10);
+    const ptp = String(c.ptp_date).slice(0, 10);
+    if (ptp && ptp < todayStr) {
+      const diffMs = new Date(`${todayStr}T00:00:00Z`).getTime() - new Date(`${ptp}T00:00:00Z`).getTime();
+      brokenPtpDays = Math.max(1, Math.round(diffMs / 86400000));
+      if (brokenPtpDays >= 7) escalationLevel = 'Critical (Owner)';
+      else if (brokenPtpDays >= 3) escalationLevel = 'High (TL)';
+      else escalationLevel = 'Warning';
+    }
+  }
+  return { ...c, broken_ptp_days: brokenPtpDays, escalation_level: escalationLevel };
 }
 
 function buildTeamScopeClause(user) {
@@ -244,15 +262,19 @@ router.get('/', authenticate, asyncHandler(async (req, res) => {
      LEFT JOIN users u ON u.id = lc.assigned_agent_id
      ${whereSql}
      ORDER BY
-       CASE WHEN ${ptpDateSql} = ${sqlToday()} THEN 0 ELSE 1 END,
+       CASE WHEN NULLIF(lc.ptp_date, '') IS NOT NULL AND ${ptpDateSql} < ${sqlToday()} AND lc.status NOT IN ('Collected', 'Closed') THEN 0
+            WHEN ${ptpDateSql} = ${sqlToday()} THEN 1 ELSE 2 END,
        lc.overdue_amount DESC,
        lc.id DESC
      LIMIT ? OFFSET ?`,
     [...params, limit, offset]
   );
 
+  const enrichedCases = cases.map(enrichCaseAlerts);
+  const brokenPtpCount = enrichedCases.filter((c) => c.broken_ptp_days > 0).length;
+
   res.json({
-    cases,
+    cases: enrichedCases,
     pagination: {
       page,
       limit,
@@ -263,7 +285,85 @@ router.get('/', authenticate, asyncHandler(async (req, res) => {
       total_cases: totalRow.total,
       total_overdue: totalRow.total_overdue,
       total_collected: totalRow.total_collected,
+      broken_ptp_count: brokenPtpCount,
     },
+  });
+}));
+
+// GET /api/cases/nearby — nearest borrowers sorted by distance + Google Maps multi-stop route URL
+router.get('/nearby', authenticate, asyncHandler(async (req, res) => {
+  const lat = Number(req.query.lat);
+  const lng = Number(req.query.lng);
+  if (!Number.isFinite(lat) || !Number.isFinite(lng)) {
+    return res.status(400).json({ error: 'Current GPS lat and lng are required' });
+  }
+
+  const radiusKm = req.query.radius_km === 'all' ? null : (Number(req.query.radius_km) || 10);
+  const scope = buildTeamScopeClause(req.user);
+  const whereClause = scope.clause
+    ? `WHERE ${scope.clause} AND lc.status NOT IN ('Collected', 'Closed')`
+    : `WHERE lc.status NOT IN ('Collected', 'Closed')`;
+
+  const rows = await queryAll(
+    `SELECT lc.*,
+            (SELECT COUNT(*) FROM visits v WHERE v.case_id = lc.id) AS visit_count
+     FROM loan_cases lc
+     ${whereClause}
+     ORDER BY lc.overdue_amount DESC
+     LIMIT 120`,
+    scope.params
+  );
+
+  // Opportunistically geocode up to 6 distinct missing pincode/city groups per request
+  const seenKeys = new Set();
+  for (const c of rows) {
+    if (c.latitude != null && c.longitude != null) continue;
+    const key = `${c.pincode || ''}|${c.city || ''}|${c.area_zone || ''}`.toLowerCase();
+    if (seenKeys.has(key) || seenKeys.size >= 6) continue;
+    seenKeys.add(key);
+    const coords = await geocodeAreaCached({ pincode: c.pincode, city: c.city, area_zone: c.area_zone });
+    if (coords) {
+      c.latitude = coords.latitude;
+      c.longitude = coords.longitude;
+      c.geo_approx = true;
+      await queryRun(
+        'UPDATE loan_cases SET latitude = COALESCE(latitude, ?), longitude = COALESCE(longitude, ?) WHERE id = ?',
+        [coords.latitude, coords.longitude, c.id]
+      );
+    }
+  }
+
+  const withDistance = [];
+  const unlocated = [];
+
+  for (const raw of rows) {
+    const c = enrichCaseAlerts(raw);
+    if (c.latitude != null && c.longitude != null) {
+      const dist = Math.round(haversineKm(lat, lng, Number(c.latitude), Number(c.longitude)) * 100) / 100;
+      if (radiusKm === null || dist <= radiusKm) {
+        withDistance.push({ ...c, distance_km: dist });
+      }
+    } else {
+      unlocated.push({ ...c, distance_km: null });
+    }
+  }
+
+  withDistance.sort((a, b) => a.distance_km - b.distance_km);
+
+  // Build Google Maps multi-stop route URL for up to 8 nearest stops
+  let routeUrl = null;
+  const stops = withDistance.slice(0, 8);
+  if (stops.length > 0) {
+    const dest = `${stops[stops.length - 1].latitude},${stops[stops.length - 1].longitude}`;
+    const waypoints = stops.slice(0, -1).map((s) => `${s.latitude},${s.longitude}`).join('|');
+    routeUrl = `https://www.google.com/maps/dir/?api=1&origin=${lat},${lng}&destination=${dest}${waypoints ? `&waypoints=${encodeURIComponent(waypoints)}` : ''}&travelmode=driving`;
+  }
+
+  res.json({
+    cases: radiusKm === null ? [...withDistance, ...unlocated] : withDistance,
+    located_count: withDistance.length,
+    unlocated_count: unlocated.length,
+    route_url: routeUrl,
   });
 }));
 

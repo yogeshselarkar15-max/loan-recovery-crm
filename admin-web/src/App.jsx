@@ -8,14 +8,21 @@ import UploadTab from './components/UploadTab';
 import LiveTrackingTab from './components/LiveTrackingTab';
 import VisitsTab from './components/VisitsTab';
 import AgentsTab from './components/AgentsTab';
+import AttendanceTab from './components/AttendanceTab';
 
 export default function App() {
   const [user, setUser] = useState(() => (getToken() ? getStoredUser() : null));
   const [activeTab, setActiveTab] = useState('dashboard');
+  const [casesInitialFilter, setCasesInitialFilter] = useState(null);
 
   function handleLogout() {
     clearAuth();
     setUser(null);
+  }
+
+  function navigateTo(tab, filterPreset = null) {
+    setCasesInitialFilter(filterPreset);
+    setActiveTab(tab);
   }
 
   if (!user) {
@@ -31,6 +38,7 @@ export default function App() {
     agents: isOwner ? 'TLs & Agent IDs' : 'My Team Agents',
     tracking: 'Live Agent Map',
     visits: 'Visit Photos & Receipts',
+    attendance: 'Daily Attendance & KM',
   };
 
   return (
@@ -40,7 +48,7 @@ export default function App() {
           {activeTab !== 'dashboard' && (
             <button
               className="btn btn-primary"
-              onClick={() => setActiveTab('dashboard')}
+              onClick={() => navigateTo('dashboard')}
               title="Back to Dashboard Home"
             >
               <Home size={16} /> Home
@@ -73,12 +81,13 @@ export default function App() {
       </header>
 
       <main className="content" style={{ maxWidth: 1400, width: '100%', margin: '0 auto' }}>
-        {activeTab === 'dashboard' && <DashboardTab user={user} onNavigate={setActiveTab} />}
-        {activeTab === 'cases' && <CasesTab user={user} />}
+        {activeTab === 'dashboard' && <DashboardTab user={user} onNavigate={navigateTo} />}
+        {activeTab === 'cases' && <CasesTab user={user} initialFilter={casesInitialFilter} />}
         {activeTab === 'upload' && <UploadTab user={user} />}
         {activeTab === 'tracking' && <LiveTrackingTab user={user} />}
         {activeTab === 'visits' && <VisitsTab user={user} />}
         {activeTab === 'agents' && <AgentsTab user={user} />}
+        {activeTab === 'attendance' && <AttendanceTab user={user} />}
       </main>
     </div>
   );

@@ -13,6 +13,7 @@ const caseRoutes = require('./routes/cases');
 const visitRoutes = require('./routes/visits');
 const locationRoutes = require('./routes/locations');
 const dashboardRoutes = require('./routes/dashboard');
+const attendanceRoutes = require('./routes/attendance');
 
 const app = express();
 const PORT = Number(process.env.PORT) || 5000;
@@ -56,6 +57,7 @@ app.use('/api/cases', caseRoutes);
 app.use('/api/visits', visitRoutes);
 app.use('/api/locations', locationRoutes);
 app.use('/api/dashboard', dashboardRoutes);
+app.use('/api/attendance', attendanceRoutes);
 
 // Free Agent Android APK Download Page (Play Store-like shareable link)
 app.get('/download', (req, res) => {

@@ -15,6 +15,8 @@ import { apiFetch, clearAuth, getStoredAuth } from './src/services/api';
 import { sendLiveLocationPing } from './src/services/location';
 import LoginScreen from './src/screens/LoginScreen';
 import CasesScreen from './src/screens/CasesScreen';
+import NearbyCasesScreen from './src/screens/NearbyCasesScreen';
+import AttendanceScreen from './src/screens/AttendanceScreen';
 import CaseDetailScreen from './src/screens/CaseDetailScreen';
 import VisitFormScreen from './src/screens/VisitFormScreen';
 import MyVisitsScreen from './src/screens/MyVisitsScreen';
@@ -151,6 +153,10 @@ export default function App() {
       <View style={{ flex: 1 }}>
         {tab === 'cases' ? (
           <CasesScreen onOpenCase={setSelectedCase} />
+        ) : tab === 'nearby' ? (
+          <NearbyCasesScreen onOpenCase={setSelectedCase} />
+        ) : tab === 'attendance' ? (
+          <AttendanceScreen onDutyChange={(duty) => setOnDuty(Boolean(duty))} />
         ) : (
           <MyVisitsScreen />
         )}
@@ -159,11 +165,19 @@ export default function App() {
       {/* Bottom Tabs */}
       <View style={styles.bottomNav}>
         <TouchableOpacity style={styles.navItem} onPress={() => setTab('cases')}>
-          <Ionicons name="briefcase" size={22} color={tab === 'cases' ? '#2563eb' : '#64748b'} />
+          <Ionicons name="briefcase" size={20} color={tab === 'cases' ? '#2563eb' : '#64748b'} />
           <Text style={[styles.navText, tab === 'cases' && styles.navTextActive]}>My Cases</Text>
         </TouchableOpacity>
+        <TouchableOpacity style={styles.navItem} onPress={() => setTab('nearby')}>
+          <Ionicons name="navigate" size={20} color={tab === 'nearby' ? '#2563eb' : '#64748b'} />
+          <Text style={[styles.navText, tab === 'nearby' && styles.navTextActive]}>Nearby</Text>
+        </TouchableOpacity>
+        <TouchableOpacity style={styles.navItem} onPress={() => setTab('attendance')}>
+          <Ionicons name="person-circle" size={20} color={tab === 'attendance' ? '#2563eb' : '#64748b'} />
+          <Text style={[styles.navText, tab === 'attendance' && styles.navTextActive]}>Attendance</Text>
+        </TouchableOpacity>
         <TouchableOpacity style={styles.navItem} onPress={() => setTab('visits')}>
-          <Ionicons name="camera" size={22} color={tab === 'visits' ? '#2563eb' : '#64748b'} />
+          <Ionicons name="camera" size={20} color={tab === 'visits' ? '#2563eb' : '#64748b'} />
           <Text style={[styles.navText, tab === 'visits' && styles.navTextActive]}>My Visits</Text>
         </TouchableOpacity>
       </View>

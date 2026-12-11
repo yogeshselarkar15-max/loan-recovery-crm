@@ -8,6 +8,8 @@ import {
   MapPinned,
   Camera,
   Smartphone,
+  UserCheck,
+  AlertTriangle,
   ArrowRight,
   Copy,
 } from 'lucide-react';
@@ -89,6 +91,14 @@ export default function DashboardTab({ user, onNavigate }) {
       stat: `${kpis.active_agents} Active Agents`,
     },
     {
+      id: 'attendance',
+      title: 'Daily Attendance & KM',
+      desc: 'Verify Agent Selfie Punch-In / Punch-Out, working hours & daily KM traveled',
+      icon: UserCheck,
+      color: '#db2777',
+      stat: `${kpis.attendance_today_count || 0} Present Today`,
+    },
+    {
       id: 'tracking',
       title: 'Live Agent Map',
       desc: 'Track real-time field GPS locations, today’s routes & visit pins',
@@ -99,7 +109,7 @@ export default function DashboardTab({ user, onNavigate }) {
     {
       id: 'visits',
       title: 'Visit Photos & Receipts',
-      desc: 'Verify geotagged visit photos, collection amounts & receipts',
+      desc: 'Verify watermarked visit photos, site distance check & collection receipts',
       icon: Camera,
       color: '#0891b2',
       stat: `${kpis.visits_today} Visits Today`,
@@ -132,6 +142,36 @@ export default function DashboardTab({ user, onNavigate }) {
 
       {message && <div className="success-box">{message}</div>}
 
+      {/* Broken PTP Escalation Alert Banner */}
+      {kpis.ptp_overdue > 0 && (
+        <div
+          className="error-box"
+          style={{
+            display: 'flex',
+            flexWrap: 'wrap',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: 12,
+            borderWidth: 2,
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+            <AlertTriangle size={20} />
+            <div>
+              <strong>BROKEN PTP ALERT ({kpis.ptp_overdue} Escalated Cases):</strong>{' '}
+              Customers missed their promised payment dates and need immediate TL / Agent follow-up.
+            </div>
+          </div>
+          <button
+            className="btn btn-danger btn-sm"
+            style={{ background: '#dc2626', color: '#fff', borderColor: '#dc2626' }}
+            onClick={() => onNavigate('cases', { ptp_filter: 'overdue' })}
+          >
+            View Broken PTPs <ArrowRight size={14} />
+          </button>
+        </div>
+      )}
+
       {/* Clean KPI Overview Cards */}
       <div className="kpi-grid">
         <div className="card" style={{ cursor: 'pointer' }} onClick={() => onNavigate('cases')}>
@@ -149,18 +189,22 @@ export default function DashboardTab({ user, onNavigate }) {
           <div className="kpi-value" style={{ color: 'var(--success)' }}>{formatCurrency(kpis.total_collected)}</div>
           <div className="kpi-sub">Today: {formatCurrency(kpis.collected_today)} ({recoveryPct}% pool)</div>
         </div>
-        <div className="card" style={{ cursor: 'pointer' }} onClick={() => onNavigate('tracking')}>
-          <div className="kpi-label">Agents On Field</div>
-          <div className="kpi-value">{kpis.on_duty_agents} / {kpis.active_agents}</div>
-          <div className="kpi-sub">{kpis.visits_today} visits today</div>
+        <div className="card" style={{ cursor: 'pointer' }} onClick={() => onNavigate('attendance')}>
+          <div className="kpi-label">Attendance & Field</div>
+          <div className="kpi-value">{kpis.attendance_today_count || 0} / {kpis.active_agents}</div>
+          <div className="kpi-sub">{kpis.on_duty_agents} live GPS · {kpis.visits_today} visits</div>
         </div>
-        <div className="card" style={{ cursor: 'pointer' }} onClick={() => onNavigate('cases')}>
-          <div className="kpi-label">PTP & Settlements</div>
+        <div
+          className="card"
+          style={{ cursor: 'pointer', borderColor: kpis.ptp_overdue > 0 ? '#fecaca' : undefined }}
+          onClick={() => onNavigate('cases', kpis.ptp_overdue > 0 ? { ptp_filter: 'overdue' } : null)}
+        >
+          <div className="kpi-label">PTP & Broken Alerts</div>
           <div className="kpi-value" style={{ color: kpis.ptp_overdue > 0 ? 'var(--danger)' : 'var(--warning)' }}>
-            {kpis.ptp_due_today} PTP Today
+            {kpis.ptp_overdue > 0 ? `${kpis.ptp_overdue} Broken` : `${kpis.ptp_due_today} Today`}
           </div>
           <div className="kpi-sub">
-            {kpis.ptp_overdue} overdue · {kpis.pending_settlements || 0} settlements
+            {kpis.ptp_due_today} due today · {kpis.pending_settlements || 0} settlements
           </div>
         </div>
       </div>

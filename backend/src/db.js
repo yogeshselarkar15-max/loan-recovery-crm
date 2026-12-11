@@ -128,6 +128,8 @@ async function initSqliteSchema() {
       ptp_amount REAL DEFAULT NULL,
       settlement_amount REAL DEFAULT NULL,
       settlement_status TEXT DEFAULT '',
+      latitude REAL DEFAULT NULL,
+      longitude REAL DEFAULT NULL,
       batch_name TEXT DEFAULT '',
       notes TEXT DEFAULT '',
       created_at TEXT NOT NULL DEFAULT (datetime('now')),
@@ -149,6 +151,8 @@ async function initSqliteSchema() {
       collected_amount REAL NOT NULL DEFAULT 0,
       payment_mode TEXT DEFAULT '',
       receipt_no TEXT DEFAULT '',
+      capture_source TEXT DEFAULT 'camera',
+      distance_from_case_m REAL DEFAULT NULL,
       remarks TEXT DEFAULT '',
       next_followup_date TEXT DEFAULT NULL,
       visited_at TEXT NOT NULL DEFAULT (datetime('now'))
@@ -183,6 +187,30 @@ async function initSqliteSchema() {
       battery_level REAL DEFAULT NULL,
       is_on_duty INTEGER NOT NULL DEFAULT 0,
       last_ping_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
+    CREATE TABLE IF NOT EXISTS agent_attendance (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      agent_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      work_date TEXT NOT NULL,
+      punch_in_at TEXT NOT NULL DEFAULT (datetime('now')),
+      punch_in_lat REAL,
+      punch_in_lng REAL,
+      punch_in_photo TEXT DEFAULT '',
+      punch_out_at TEXT DEFAULT NULL,
+      punch_out_lat REAL,
+      punch_out_lng REAL,
+      punch_out_photo TEXT DEFAULT '',
+      status TEXT NOT NULL DEFAULT 'Present',
+      notes TEXT DEFAULT '',
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
+    CREATE TABLE IF NOT EXISTS geo_cache (
+      cache_key TEXT PRIMARY KEY,
+      latitude REAL NOT NULL,
+      longitude REAL NOT NULL,
+      updated_at TEXT NOT NULL DEFAULT (datetime('now'))
     );
   `);
 
@@ -220,7 +248,11 @@ async function initSqliteSchema() {
   sqliteEnsureColumn('loan_cases', 'assigned_tl_id', 'INTEGER REFERENCES users(id) ON DELETE SET NULL');
   sqliteEnsureColumn('loan_cases', 'settlement_amount', 'REAL DEFAULT NULL');
   sqliteEnsureColumn('loan_cases', 'settlement_status', "TEXT DEFAULT ''");
+  sqliteEnsureColumn('loan_cases', 'latitude', 'REAL DEFAULT NULL');
+  sqliteEnsureColumn('loan_cases', 'longitude', 'REAL DEFAULT NULL');
   sqliteEnsureColumn('visits', 'receipt_no', "TEXT DEFAULT ''");
+  sqliteEnsureColumn('visits', 'capture_source', "TEXT DEFAULT 'camera'");
+  sqliteEnsureColumn('visits', 'distance_from_case_m', 'REAL DEFAULT NULL');
 
   sqliteDb.exec(`
     CREATE INDEX IF NOT EXISTS idx_users_tl ON users(tl_id);
@@ -233,6 +265,7 @@ async function initSqliteSchema() {
     CREATE INDEX IF NOT EXISTS idx_visits_case ON visits(case_id);
     CREATE INDEX IF NOT EXISTS idx_visits_agent_date ON visits(agent_id, visited_at);
     CREATE INDEX IF NOT EXISTS idx_locations_agent_time ON agent_locations(agent_id, recorded_at);
+    CREATE INDEX IF NOT EXISTS idx_attendance_agent_date ON agent_attendance(agent_id, work_date);
   `);
 }
 
@@ -282,6 +315,8 @@ async function initPgSchema() {
       ptp_amount DOUBLE PRECISION DEFAULT NULL,
       settlement_amount DOUBLE PRECISION DEFAULT NULL,
       settlement_status TEXT DEFAULT '',
+      latitude DOUBLE PRECISION DEFAULT NULL,
+      longitude DOUBLE PRECISION DEFAULT NULL,
       batch_name TEXT DEFAULT '',
       notes TEXT DEFAULT '',
       created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
@@ -303,6 +338,8 @@ async function initPgSchema() {
       collected_amount DOUBLE PRECISION NOT NULL DEFAULT 0,
       payment_mode TEXT DEFAULT '',
       receipt_no TEXT DEFAULT '',
+      capture_source TEXT DEFAULT 'camera',
+      distance_from_case_m REAL DEFAULT NULL,
       remarks TEXT DEFAULT '',
       next_followup_date TEXT DEFAULT NULL,
       visited_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
@@ -338,6 +375,30 @@ async function initPgSchema() {
       is_on_duty INTEGER NOT NULL DEFAULT 0,
       last_ping_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
     );
+
+    CREATE TABLE IF NOT EXISTS agent_attendance (
+      id SERIAL PRIMARY KEY,
+      agent_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      work_date TEXT NOT NULL,
+      punch_in_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      punch_in_lat DOUBLE PRECISION,
+      punch_in_lng DOUBLE PRECISION,
+      punch_in_photo TEXT DEFAULT '',
+      punch_out_at TIMESTAMPTZ DEFAULT NULL,
+      punch_out_lat DOUBLE PRECISION,
+      punch_out_lng DOUBLE PRECISION,
+      punch_out_photo TEXT DEFAULT '',
+      status TEXT NOT NULL DEFAULT 'Present',
+      notes TEXT DEFAULT '',
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
+
+    CREATE TABLE IF NOT EXISTS geo_cache (
+      cache_key TEXT PRIMARY KEY,
+      latitude DOUBLE PRECISION NOT NULL,
+      longitude DOUBLE PRECISION NOT NULL,
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
   `);
 
   // Safe migrations for existing Supabase PostgreSQL databases
@@ -349,7 +410,11 @@ async function initPgSchema() {
     ALTER TABLE loan_cases ADD COLUMN IF NOT EXISTS assigned_tl_id INTEGER REFERENCES users(id) ON DELETE SET NULL;
     ALTER TABLE loan_cases ADD COLUMN IF NOT EXISTS settlement_amount DOUBLE PRECISION DEFAULT NULL;
     ALTER TABLE loan_cases ADD COLUMN IF NOT EXISTS settlement_status TEXT DEFAULT '';
+    ALTER TABLE loan_cases ADD COLUMN IF NOT EXISTS latitude DOUBLE PRECISION DEFAULT NULL;
+    ALTER TABLE loan_cases ADD COLUMN IF NOT EXISTS longitude DOUBLE PRECISION DEFAULT NULL;
     ALTER TABLE visits ADD COLUMN IF NOT EXISTS receipt_no TEXT DEFAULT '';
+    ALTER TABLE visits ADD COLUMN IF NOT EXISTS capture_source TEXT DEFAULT 'camera';
+    ALTER TABLE visits ADD COLUMN IF NOT EXISTS distance_from_case_m DOUBLE PRECISION DEFAULT NULL;
 
     CREATE INDEX IF NOT EXISTS idx_users_tl ON users(tl_id);
     CREATE INDEX IF NOT EXISTS idx_cases_tl ON loan_cases(assigned_tl_id);
@@ -361,6 +426,7 @@ async function initPgSchema() {
     CREATE INDEX IF NOT EXISTS idx_visits_case ON visits(case_id);
     CREATE INDEX IF NOT EXISTS idx_visits_agent_date ON visits(agent_id, visited_at);
     CREATE INDEX IF NOT EXISTS idx_locations_agent_time ON agent_locations(agent_id, recorded_at);
+    CREATE INDEX IF NOT EXISTS idx_attendance_agent_date ON agent_attendance(agent_id, work_date);
   `);
 }
 

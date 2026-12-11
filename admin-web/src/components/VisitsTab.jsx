@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { MapPin, Camera, RefreshCw, X } from 'lucide-react';
+import { MapPin, Camera, RefreshCw, X, ShieldCheck, AlertTriangle } from 'lucide-react';
 import { apiRequest, formatCurrency, formatDateTime } from '../api';
 
 export default function VisitsTab({ user }) {
@@ -38,6 +38,23 @@ export default function VisitsTab({ user }) {
   useEffect(() => {
     loadVisits();
   }, [filters]);
+
+  function renderVerificationBadge(v) {
+    const isCamera = v.capture_source !== 'gallery';
+    const dist = v.distance_from_case_m;
+    return (
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 3, marginTop: 4 }}>
+        <span className={`badge ${isCamera ? 'badge-green' : 'badge-amber'}`}>
+          {isCamera ? <><ShieldCheck size={11} /> Live Camera</> : <><AlertTriangle size={11} /> Gallery</>}
+        </span>
+        {dist != null && (
+          <span className={`badge ${dist <= 500 ? 'badge-green' : 'badge-red'}`}>
+            {dist <= 500 ? `On-Site (${dist}m)` : `Off-Site (${(dist / 1000).toFixed(1)} km)`}
+          </span>
+        )}
+      </div>
+    );
+  }
 
   return (
     <div>
@@ -82,10 +99,10 @@ export default function VisitsTab({ user }) {
           <table>
             <thead>
               <tr>
-                <th>Photo Proof</th>
-                <th>Timestamp</th>
+                <th>Watermarked Photo</th>
+                <th>Timestamp & Verification</th>
                 <th>Agent</th>
-                <th>Borrower & Loan No</th>
+                <th>Borrower & Loan ID</th>
                 <th>Disposition & Receipt</th>
                 <th>GPS Location</th>
                 <th>Remarks</th>
@@ -110,7 +127,10 @@ export default function VisitsTab({ user }) {
                       <span className="badge badge-gray"><Camera size={12} /> No Photo</span>
                     )}
                   </td>
-                  <td style={{ fontSize: 12 }}>{formatDateTime(v.visited_at)}</td>
+                  <td style={{ fontSize: 12 }}>
+                    <div>{formatDateTime(v.visited_at)}</div>
+                    {renderVerificationBadge(v)}
+                  </td>
                   <td>
                     <div style={{ fontWeight: 600 }}>{v.agent_name}</div>
                     <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>{v.agent_code}</div>
@@ -179,6 +199,13 @@ export default function VisitsTab({ user }) {
             <div className="form-grid" style={{ fontSize: 13 }}>
               <div><strong>Visited At:</strong> {formatDateTime(selectedVisit.visited_at)}</div>
               <div><strong>Status:</strong> {selectedVisit.visit_status}</div>
+              <div><strong>Capture Source:</strong> {selectedVisit.capture_source === 'gallery' ? 'Gallery Upload' : 'Live Camera (Verified)'}</div>
+              <div>
+                <strong>Site Check:</strong>{' '}
+                {selectedVisit.distance_from_case_m != null
+                  ? `${selectedVisit.distance_from_case_m}m from pinned location`
+                  : 'First pinned visit'}
+              </div>
               <div><strong>Collected:</strong> {formatCurrency(selectedVisit.collected_amount)} {selectedVisit.receipt_no ? `(${selectedVisit.receipt_no})` : ''}</div>
               <div><strong>PTP:</strong> {selectedVisit.ptp_date || '—'}</div>
               <div style={{ gridColumn: '1 / -1' }}>

@@ -25,7 +25,7 @@ const STATUS_BADGES = {
   Refused: 'badge-red',
 };
 
-export default function CasesTab({ user }) {
+export default function CasesTab({ user, initialFilter }) {
   const isOwner = user.role === 'admin' || user.role === 'owner';
 
   const [cases, setCases] = useState([]);
@@ -87,6 +87,15 @@ export default function CasesTab({ user }) {
       setLoading(false);
     }
   }
+
+  useEffect(() => {
+    if (initialFilter && Object.keys(initialFilter).length > 0) {
+      setFilters((prev) => ({
+        ...prev,
+        ...initialFilter,
+      }));
+    }
+  }, [initialFilter]);
 
   useEffect(() => {
     loadAll();
@@ -331,9 +340,17 @@ export default function CasesTab({ user }) {
           <select className="select" value={filters.ptp_filter} onChange={(e) => setFilters({ ...filters, ptp_filter: e.target.value })}>
             <option value="">All PTP Dates</option>
             <option value="today">PTP Due Today</option>
-            <option value="overdue">Overdue PTP</option>
+            <option value="overdue">Broken / Overdue PTP</option>
             <option value="upcoming">Upcoming PTP</option>
           </select>
+          <button
+            type="button"
+            className={`btn ${filters.ptp_filter === 'overdue' ? 'btn-danger' : 'btn-outline'}`}
+            style={filters.ptp_filter === 'overdue' ? { background: '#dc2626', color: '#fff', borderColor: '#dc2626' } : { color: '#b91c1c', borderColor: '#fca5a5' }}
+            onClick={() => setFilters((prev) => ({ ...prev, ptp_filter: prev.ptp_filter === 'overdue' ? '' : 'overdue' }))}
+          >
+            Broken PTPs Only
+          </button>
           <button
             className="btn btn-outline"
             onClick={() => setFilters({ search: '', bank_nbfc: '', bucket_dpd: '', area_zone: '', status: '', assigned_tl_id: '', assigned_agent_id: '', settlement_status: '', ptp_filter: '' })}
@@ -455,7 +472,16 @@ export default function CasesTab({ user }) {
                       </div>
                     )}
                     {c.ptp_date && (
-                      <div style={{ fontSize: 11, color: 'var(--warning)', marginTop: 2 }}>PTP: {c.ptp_date}</div>
+                      <div style={{ fontSize: 11, color: c.broken_ptp_days > 0 ? '#dc2626' : 'var(--warning)', fontWeight: c.broken_ptp_days > 0 ? 700 : 500, marginTop: 2 }}>
+                        PTP: {c.ptp_date}
+                      </div>
+                    )}
+                    {c.broken_ptp_days > 0 && (
+                      <div style={{ marginTop: 3 }}>
+                        <span className="badge badge-red" style={{ fontSize: 10 }}>
+                          BROKEN · {c.broken_ptp_days}d · {c.escalation_level}
+                        </span>
+                      </div>
                     )}
                   </td>
                   <td>
@@ -632,6 +658,17 @@ export default function CasesTab({ user }) {
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 10 }}>
                   <div>
                     <span className="badge badge-blue">{v.visit_status}</span>{' '}
+                    <span className={`badge ${v.capture_source === 'gallery' ? 'badge-amber' : 'badge-green'}`} style={{ fontSize: 10 }}>
+                      {v.capture_source === 'gallery' ? 'Gallery' : 'Live Camera'}
+                    </span>{' '}
+                    {v.distance_from_case_m !== null && v.distance_from_case_m !== undefined && (
+                      <span
+                        className={`badge ${Number(v.distance_from_case_m) <= 250 ? 'badge-green' : Number(v.distance_from_case_m) <= 1000 ? 'badge-amber' : 'badge-red'}`}
+                        style={{ fontSize: 10 }}
+                      >
+                        {Number(v.distance_from_case_m) <= 250 ? `On-Site (${v.distance_from_case_m}m)` : `${v.distance_from_case_m}m away`}
+                      </span>
+                    )}{' '}
                     <strong style={{ fontSize: 13 }}>{v.agent_name} ({v.agent_code})</strong>
                     <div style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 2 }}>{formatDateTime(v.visited_at)}</div>
                     {v.collected_amount > 0 && (

@@ -21,6 +21,7 @@ const PAYMENT_MODES = ['Cash', 'UPI', 'Bank Transfer', 'Cheque'];
 
 export default function VisitFormScreen({ loanCase, onCancel, onSuccess }) {
   const [photo, setPhoto] = useState(null);
+  const [captureSource, setCaptureSource] = useState('camera');
   const [gps, setGps] = useState(null);
   const [gpsLoading, setGpsLoading] = useState(true);
   const [visitStatus, setVisitStatus] = useState('PTP');
@@ -50,6 +51,7 @@ export default function VisitFormScreen({ loanCase, onCancel, onSuccess }) {
       .then((pending) => {
         if (pending && !pending.canceled && pending.assets?.[0]) {
           setPhoto(pending.assets[0]);
+          setCaptureSource('camera');
         }
       })
       .catch(() => {});
@@ -78,6 +80,7 @@ export default function VisitFormScreen({ loanCase, onCancel, onSuccess }) {
 
       if (!result.canceled && result.assets?.[0]) {
         setPhoto(result.assets[0]);
+        setCaptureSource('camera');
         lockGps();
       }
     } catch (err) {
@@ -100,6 +103,7 @@ export default function VisitFormScreen({ loanCase, onCancel, onSuccess }) {
 
       if (!result.canceled && result.assets?.[0]) {
         setPhoto(result.assets[0]);
+        setCaptureSource('gallery');
       }
     } catch (err) {
       Alert.alert('Gallery Error', err?.message || 'Could not select photo.');
@@ -116,6 +120,7 @@ export default function VisitFormScreen({ loanCase, onCancel, onSuccess }) {
       const fd = new FormData();
       fd.append('case_id', String(loanCase.id));
       fd.append('visit_status', visitStatus);
+      fd.append('capture_source', captureSource);
       if (gps) {
         fd.append('latitude', String(gps.latitude));
         fd.append('longitude', String(gps.longitude));
@@ -183,7 +188,22 @@ export default function VisitFormScreen({ loanCase, onCancel, onSuccess }) {
         {/* Camera Capture */}
         <TouchableOpacity style={styles.cameraBox} onPress={takeCameraPhoto}>
           {photo ? (
-            <Image source={{ uri: photo.uri }} style={styles.previewImg} />
+            <View style={{ width: '100%', height: '100%' }}>
+              <Image source={{ uri: photo.uri }} style={styles.previewImg} />
+              <View style={styles.watermarkOverlay}>
+                <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+                  <Text style={styles.watermarkBadge}>
+                    {captureSource === 'camera' ? 'LIVE CAMERA VERIFIED' : 'GALLERY UPLOAD'}
+                  </Text>
+                  <Text style={styles.watermarkText}>
+                    {new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })} IST
+                  </Text>
+                </View>
+                <Text style={styles.watermarkText} numberOfLines={1}>
+                  {loanCase.loan_account_no} · {gps ? `${gps.latitude.toFixed(5)}, ${gps.longitude.toFixed(5)}` : 'GPS pending'}
+                </Text>
+              </View>
+            </View>
           ) : (
             <View style={{ alignItems: 'center' }}>
               <Ionicons name="camera" size={38} color="#2563eb" />
@@ -327,6 +347,26 @@ const styles = StyleSheet.create({
     overflow: 'hidden',
   },
   previewImg: { width: '100%', height: '100%' },
+  watermarkOverlay: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    bottom: 0,
+    backgroundColor: 'rgba(15, 23, 42, 0.82)',
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+  },
+  watermarkBadge: {
+    fontSize: 10,
+    fontWeight: '800',
+    color: '#4ade80',
+  },
+  watermarkText: {
+    fontSize: 10,
+    fontWeight: '600',
+    color: '#f8fafc',
+    marginTop: 1,
+  },
   cameraText: { fontSize: 14, fontWeight: '700', color: '#2563eb', marginTop: 8 },
   cameraHint: { fontSize: 11, color: '#64748b', marginTop: 2 },
   photoBtnRow: { flexDirection: 'row', gap: 8, marginBottom: 14 },

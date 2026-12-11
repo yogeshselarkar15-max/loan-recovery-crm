@@ -29,6 +29,8 @@ router.get('/summary', authenticate, requireOwnerOrTL, asyncHandler(async (req, 
 
   const ptpDateSql = sqlDate("NULLIF(ptp_date, '')");
 
+  const istToday = new Date(Date.now() + 5.5 * 60 * 60 * 1000).toISOString().slice(0, 10);
+
   const kpis = await queryGet(`
     SELECT
       (SELECT COUNT(*) FROM loan_cases ${caseScopeWhere}) AS total_cases,
@@ -38,6 +40,7 @@ router.get('/summary', authenticate, requireOwnerOrTL, asyncHandler(async (req, 
       (SELECT COALESCE(SUM(total_outstanding), 0) FROM loan_cases ${caseScopeWhere}) AS total_outstanding,
       (SELECT COUNT(*) FROM users WHERE ${agentScopeWhere}) AS active_agents,
       (SELECT COUNT(*) FROM agent_live_status als JOIN users u ON u.id = als.agent_id WHERE u.is_active = 1 AND als.is_on_duty = 1 ${tlMode ? 'AND u.tl_id = ?' : ''}) AS on_duty_agents,
+      (SELECT COUNT(*) FROM agent_attendance aa JOIN users u ON u.id = aa.agent_id WHERE aa.work_date = ? ${tlMode ? 'AND u.tl_id = ?' : ''}) AS attendance_today_count,
       (SELECT COUNT(*) FROM visits WHERE ${sqlDate('visited_at')} = ${sqlToday()} ${visitScopeWhere}) AS visits_today,
       (SELECT COALESCE(SUM(collected_amount), 0) FROM visits WHERE ${sqlDate('visited_at')} = ${sqlToday()} ${visitScopeWhere}) AS collected_today,
       (SELECT COUNT(*) FROM loan_cases ${caseScopeWhere ? `${caseScopeWhere} AND` : 'WHERE'} NULLIF(ptp_date, '') IS NOT NULL AND ${ptpDateSql} = ${sqlToday()} AND status NOT IN ('Collected', 'Closed')) AS ptp_due_today,
@@ -50,6 +53,8 @@ router.get('/summary', authenticate, requireOwnerOrTL, asyncHandler(async (req, 
     ...caseParams,
     ...caseParams,
     ...agentParams,
+    ...agentParams,
+    istToday,
     ...agentParams,
     ...visitParams,
     ...visitParams,

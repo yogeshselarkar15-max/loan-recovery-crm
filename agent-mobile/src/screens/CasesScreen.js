@@ -14,6 +14,7 @@ import { apiFetch, formatCurrency } from '../services/api';
 
 const FILTER_TABS = [
   { key: '', label: 'All' },
+  { key: 'broken', label: 'Broken PTP' },
   { key: 'Assigned', label: 'Assigned' },
   { key: 'PTP', label: 'PTP' },
   { key: 'Collected', label: 'Collected' },
@@ -32,7 +33,8 @@ export default function CasesScreen({ onOpenCase }) {
     try {
       const qs = new URLSearchParams();
       if (search.trim()) qs.set('search', search.trim());
-      if (statusFilter) qs.set('status', statusFilter);
+      if (statusFilter === 'broken') qs.set('ptp_filter', 'overdue');
+      else if (statusFilter) qs.set('status', statusFilter);
       qs.set('limit', '100');
       const res = await apiFetch(`/api/cases?${qs.toString()}`);
       setCases(res.cases);
@@ -66,18 +68,41 @@ export default function CasesScreen({ onOpenCase }) {
       </View>
 
       <View style={styles.filterRow}>
-        {FILTER_TABS.map((t) => (
-          <TouchableOpacity
-            key={t.key || 'all'}
-            style={[styles.chip, statusFilter === t.key && styles.chipActive]}
-            onPress={() => setStatusFilter(t.key)}
-          >
-            <Text style={[styles.chipText, statusFilter === t.key && styles.chipTextActive]}>
-              {t.label}
-            </Text>
-          </TouchableOpacity>
-        ))}
+        {FILTER_TABS.map((t) => {
+          const isBrokenTab = t.key === 'broken';
+          const active = statusFilter === t.key;
+          return (
+            <TouchableOpacity
+              key={t.key || 'all'}
+              style={[
+                styles.chip,
+                isBrokenTab && !active && styles.chipDangerOutline,
+                active && (isBrokenTab ? styles.chipDangerActive : styles.chipActive),
+              ]}
+              onPress={() => setStatusFilter(t.key)}
+            >
+              <Text
+                style={[
+                  styles.chipText,
+                  isBrokenTab && !active && { color: '#dc2626' },
+                  active && styles.chipTextActive,
+                ]}
+              >
+                {t.label}
+              </Text>
+            </TouchableOpacity>
+          );
+        })}
       </View>
+
+      {cases.some((c) => c.broken_ptp_days > 0) && statusFilter !== 'broken' ? (
+        <TouchableOpacity style={styles.brokenBanner} onPress={() => setStatusFilter('broken')}>
+          <Ionicons name="warning" size={16} color="#b91c1c" />
+          <Text style={styles.brokenBannerText}>
+            {cases.filter((c) => c.broken_ptp_days > 0).length} Broken PTP Alert(s) — Tap to prioritize!
+          </Text>
+        </TouchableOpacity>
+      ) : null}
 
       {error ? <Text style={styles.error}>{error}</Text> : null}
 
@@ -108,6 +133,17 @@ export default function CasesScreen({ onOpenCase }) {
             <Text style={styles.address} numberOfLines={2}>
               {item.address}, {item.city} {item.pincode}
             </Text>
+
+            {item.broken_ptp_days > 0 ? (
+              <View style={styles.escalationBadge}>
+                <Ionicons name="alert-circle" size={13} color="#dc2626" />
+                <Text style={styles.escalationText}>
+                  BROKEN PTP · {item.broken_ptp_days}d late · {item.escalation_level}
+                </Text>
+              </View>
+            ) : item.ptp_date ? (
+              <Text style={styles.ptpHint}>PTP Scheduled: {item.ptp_date}</Text>
+            ) : null}
 
             <View style={styles.amountRow}>
               <Text style={styles.overdue}>Overdue: {formatCurrency(item.overdue_amount)}</Text>
@@ -159,16 +195,46 @@ const styles = StyleSheet.create({
     marginBottom: 10,
   },
   searchInput: { flex: 1, paddingVertical: 10, paddingLeft: 8, fontSize: 14 },
-  filterRow: { flexDirection: 'row', gap: 8, marginBottom: 12 },
+  filterRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginBottom: 10 },
   chip: {
-    paddingHorizontal: 12,
+    paddingHorizontal: 11,
     paddingVertical: 6,
     borderRadius: 999,
     backgroundColor: '#e2e8f0',
   },
   chipActive: { backgroundColor: '#2563eb' },
+  chipDangerOutline: { backgroundColor: '#fee2e2', borderWidth: 1, borderColor: '#fca5a5' },
+  chipDangerActive: { backgroundColor: '#dc2626' },
   chipText: { fontSize: 12, fontWeight: '600', color: '#334155' },
   chipTextActive: { color: '#fff' },
+  brokenBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    backgroundColor: '#fef2f2',
+    borderWidth: 1,
+    borderColor: '#fecaca',
+    borderRadius: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    marginBottom: 10,
+  },
+  brokenBannerText: { fontSize: 12, fontWeight: '700', color: '#b91c1c', flex: 1 },
+  escalationBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    backgroundColor: '#fef2f2',
+    borderWidth: 1,
+    borderColor: '#fecaca',
+    borderRadius: 6,
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    marginTop: 6,
+    alignSelf: 'flex-start',
+  },
+  escalationText: { fontSize: 11, fontWeight: '800', color: '#dc2626' },
+  ptpHint: { fontSize: 11, fontWeight: '600', color: '#b45309', marginTop: 6 },
   card: {
     backgroundColor: '#fff',
     borderRadius: 12,

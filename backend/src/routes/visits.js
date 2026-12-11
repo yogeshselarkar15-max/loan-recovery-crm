@@ -4,6 +4,7 @@ const { queryAll, queryGet, queryInsert, queryRun, sqlDate } = require('../db');
 const { authenticate, isAgent, isTL } = require('../middleware/auth');
 const { asyncHandler } = require('../utils/asyncHandler');
 const { saveVisitPhoto } = require('../utils/storage');
+const { haversineKm } = require('../utils/geo');
 
 const router = express.Router();
 
@@ -18,7 +19,19 @@ function generateReceiptNo(caseId) {
   return `RCP-${datePart}-${caseId}-${rand}`;
 }
 
-// POST /api/visits — log field visit with geotagged photo proof, auto-receipt & CRM update
+function formatIstStamp() {
+  return new Date().toLocaleString('en-IN', {
+    timeZone: 'Asia/Kolkata',
+    day: '2-digit',
+    month: 'short',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: true,
+  });
+}
+
+// POST /api/visits — log field visit with watermarked photo proof, site verification, auto-receipt & CRM update
 router.post('/', authenticate, upload.single('photo'), asyncHandler(async (req, res) => {
   const b = req.body || {};
   const caseId = Number(b.case_id);
@@ -47,6 +60,7 @@ router.post('/', authenticate, upload.single('photo'), asyncHandler(async (req, 
   const lat = b.latitude !== undefined && b.latitude !== '' ? Number(b.latitude) : null;
   const lng = b.longitude !== undefined && b.longitude !== '' ? Number(b.longitude) : null;
   const acc = b.accuracy !== undefined && b.accuracy !== '' ? Number(b.accuracy) : null;
+  const captureSource = String(b.capture_source || 'camera').trim().toLowerCase() === 'gallery' ? 'gallery' : 'camera';
   const collectedAmount = Number(b.collected_amount) || 0;
   const ptpAmount = b.ptp_amount ? Number(b.ptp_amount) : null;
   const ptpDate = b.ptp_date && String(b.ptp_date).trim() ? String(b.ptp_date).trim() : null;
@@ -58,13 +72,31 @@ router.post('/', authenticate, upload.single('photo'), asyncHandler(async (req, 
     ? (b.receipt_no && String(b.receipt_no).trim() ? String(b.receipt_no).trim() : generateReceiptNo(caseId))
     : '';
 
-  const photoPath = await saveVisitPhoto(req.file);
+  // Compute site verification distance if case already has pinned coordinates
+  let distanceFromCaseM = null;
+  if (Number.isFinite(lat) && Number.isFinite(lng) && loanCase.latitude != null && loanCase.longitude != null) {
+    distanceFromCaseM = Math.round(haversineKm(lat, lng, Number(loanCase.latitude), Number(loanCase.longitude)) * 1000);
+  }
+
+  const gpsText = Number.isFinite(lat) && Number.isFinite(lng)
+    ? `GPS: ${lat.toFixed(5)}, ${lng.toFixed(5)}`
+    : 'GPS: Unavailable';
+  const sourceTag = captureSource === 'camera' ? 'LIVE CAMERA' : 'GALLERY UPLOAD';
+
+  const photoPath = await saveVisitPhoto(req.file, {
+    prefix: 'visit',
+    watermarkLines: [
+      `RecoverTrack | ${req.user.agent_code} | ${loanCase.loan_account_no} | ${visitStatus}`,
+      `${formatIstStamp()} IST | ${gpsText} | ${sourceTag}`,
+    ],
+  });
 
   const info = await queryInsert(
     `INSERT INTO visits (
       case_id, agent_id, visit_status, latitude, longitude, accuracy, address_captured,
-      photo_path, ptp_date, ptp_amount, collected_amount, payment_mode, receipt_no, remarks, next_followup_date
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      photo_path, ptp_date, ptp_amount, collected_amount, payment_mode, receipt_no,
+      capture_source, distance_from_case_m, remarks, next_followup_date
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     [
       caseId,
       req.user.id,
@@ -79,6 +111,8 @@ router.post('/', authenticate, upload.single('photo'), asyncHandler(async (req, 
       collectedAmount,
       String(b.payment_mode || '').trim(),
       receiptNo,
+      captureSource,
+      distanceFromCaseM,
       String(b.remarks || '').trim(),
       nextFollowup,
     ]
@@ -91,18 +125,33 @@ router.post('/', authenticate, upload.single('photo'), asyncHandler(async (req, 
   const newTotalCollected = (Number(loanCase.total_collected) || 0) + collectedAmount;
   const newOverdue = Math.max(0, (Number(loanCase.overdue_amount) || 0) - collectedAmount);
 
+  // Pin verified GPS coordinates onto case if not already pinned
+  const shouldPinCaseCoords = Number.isFinite(lat) && Number.isFinite(lng) && loanCase.latitude == null && captureSource === 'camera';
+
   await queryRun(
     `UPDATE loan_cases SET
       status = ?,
       total_collected = ?,
       overdue_amount = ?,
+      latitude = COALESCE(latitude, ?),
+      longitude = COALESCE(longitude, ?),
       last_visit_at = CURRENT_TIMESTAMP,
       next_followup_date = COALESCE(?, next_followup_date),
       ptp_date = COALESCE(?, ptp_date),
       ptp_amount = COALESCE(?, ptp_amount),
       updated_at = CURRENT_TIMESTAMP
      WHERE id = ?`,
-    [nextCaseStatus, newTotalCollected, newOverdue, nextFollowup, ptpDate, ptpAmount, caseId]
+    [
+      nextCaseStatus,
+      newTotalCollected,
+      newOverdue,
+      shouldPinCaseCoords ? lat : null,
+      shouldPinCaseCoords ? lng : null,
+      nextFollowup,
+      ptpDate,
+      ptpAmount,
+      caseId,
+    ]
   );
 
   const summaryParts = [`Field visit: ${visitStatus}`];
