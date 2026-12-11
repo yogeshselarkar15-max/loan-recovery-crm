@@ -7,7 +7,7 @@ const TEST_PORT = 5099;
 const BASE_URL = `http://127.0.0.1:${TEST_PORT}`;
 const TEMP_DIR = path.join(__dirname, '.tmp-e2e');
 
-async function waitForHealth(retries = 25) {
+async function waitForHealth(retries = 50) {
   for (let i = 0; i < retries; i++) {
     try {
       const res = await fetch(`${BASE_URL}/api/health`);
@@ -36,11 +36,16 @@ async function run() {
   try {
     await waitForHealth();
 
-    // 1. Verify Admin Web Portal is served
+    // 1. Verify Admin Web Portal & /download page are served
     const htmlRes = await fetch(`${BASE_URL}/`);
     assert.equal(htmlRes.status, 200);
     const html = await htmlRes.text();
     assert.ok(html.includes('RecoverTrack CRM'), 'Admin web index.html should be served');
+
+    const dlRes = await fetch(`${BASE_URL}/download`);
+    assert.equal(dlRes.status, 200);
+    const dlHtml = await dlRes.text();
+    assert.ok(dlHtml.includes('Download Android App (.apk)'), 'Download page should render APK button');
 
     // 2. Owner login
     const ownerLogin = await fetch(`${BASE_URL}/api/auth/login`, {

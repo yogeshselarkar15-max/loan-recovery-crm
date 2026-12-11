@@ -7,14 +7,28 @@ export async function getCurrentGpsPosition() {
   if (status !== 'granted') {
     throw new Error('Location permission is required to track field visits and duty status.');
   }
-  const pos = await Location.getCurrentPositionAsync({
-    accuracy: Location.Accuracy.High,
-  });
-  return {
-    latitude: pos.coords.latitude,
-    longitude: pos.coords.longitude,
-    accuracy: pos.coords.accuracy,
-  };
+
+  try {
+    const pos = await Location.getCurrentPositionAsync({
+      accuracy: Location.Accuracy.Balanced,
+    });
+    return {
+      latitude: pos.coords.latitude,
+      longitude: pos.coords.longitude,
+      accuracy: pos.coords.accuracy,
+    };
+  } catch (err) {
+    // Fallback to last known location when indoors or GPS signal is weak
+    const last = await Location.getLastKnownPositionAsync({ maxAge: 300000 });
+    if (last?.coords) {
+      return {
+        latitude: last.coords.latitude,
+        longitude: last.coords.longitude,
+        accuracy: last.coords.accuracy,
+      };
+    }
+    throw err;
+  }
 }
 
 export async function sendLiveLocationPing(isOnDuty = true) {

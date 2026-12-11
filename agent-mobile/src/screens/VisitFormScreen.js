@@ -9,6 +9,7 @@ import {
   StyleSheet,
   ActivityIndicator,
   Alert,
+  Linking,
 } from 'react-native';
 import * as ImagePicker from 'expo-image-picker';
 import { Ionicons } from '@expo/vector-icons';
@@ -36,35 +37,78 @@ export default function VisitFormScreen({ loanCase, onCancel, onSuccess }) {
       const coords = await getCurrentGpsPosition();
       setGps(coords);
     } catch (err) {
-      Alert.alert('GPS Error', err.message);
+      Alert.alert('GPS Notice', err?.message || 'Unable to lock GPS right now. You can still retry GPS or submit.');
     } finally {
       setGpsLoading(false);
     }
   }
 
+  // Recover camera photo if Android temporarily killed the activity while Camera was open
   useEffect(() => {
     lockGps();
+    ImagePicker.getPendingResultAsync()
+      .then((pending) => {
+        if (pending && !pending.canceled && pending.assets?.[0]) {
+          setPhoto(pending.assets[0]);
+        }
+      })
+      .catch(() => {});
   }, []);
 
   async function takeCameraPhoto() {
-    const { status } = await ImagePicker.requestCameraPermissionsAsync();
-    if (status !== 'granted') {
-      Alert.alert('Permission needed', 'Camera permission is required to capture live visit photo.');
-      return;
+    try {
+      const perm = await ImagePicker.requestCameraPermissionsAsync();
+      if (!perm.granted) {
+        Alert.alert(
+          'Camera Permission Needed',
+          'Please allow Camera permission in App Settings to take visit photos.',
+          [
+            { text: 'Cancel', style: 'cancel' },
+            { text: 'Open Settings', onPress: () => Linking.openSettings() },
+          ]
+        );
+        return;
+      }
+
+      const result = await ImagePicker.launchCameraAsync({
+        mediaTypes: ['images'],
+        quality: 0.65,
+        exif: false,
+      });
+
+      if (!result.canceled && result.assets?.[0]) {
+        setPhoto(result.assets[0]);
+        lockGps();
+      }
+    } catch (err) {
+      Alert.alert('Camera Error', err?.message || 'Could not open camera. Try Choose from Gallery.');
     }
-    const result = await ImagePicker.launchCameraAsync({
-      mediaTypes: ['images'],
-      quality: 0.7,
-    });
-    if (!result.canceled && result.assets?.[0]) {
-      setPhoto(result.assets[0]);
-      lockGps();
+  }
+
+  async function pickFromGallery() {
+    try {
+      const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
+      if (!perm.granted) {
+        Alert.alert('Gallery Permission Needed', 'Please allow photo library access.');
+        return;
+      }
+
+      const result = await ImagePicker.launchImageLibraryAsync({
+        mediaTypes: ['images'],
+        quality: 0.65,
+      });
+
+      if (!result.canceled && result.assets?.[0]) {
+        setPhoto(result.assets[0]);
+      }
+    } catch (err) {
+      Alert.alert('Gallery Error', err?.message || 'Could not select photo.');
     }
   }
 
   async function handleSubmit() {
     if (!photo) {
-      Alert.alert('Photo Required', 'Please capture a live visit photo before submitting.');
+      Alert.alert('Photo Required', 'Please capture a visit photo before submitting.');
       return;
     }
     setSubmitting(true);
@@ -86,18 +130,19 @@ export default function VisitFormScreen({ loanCase, onCancel, onSuccess }) {
       fd.append('remarks', remarks);
 
       const uri = photo.uri;
-      const filename = uri.split('/').pop() || `visit-${Date.now()}.jpg`;
+      const rawName = uri.split('/').pop() || `visit-${Date.now()}.jpg`;
+      const filename = rawName.includes('.') ? rawName : `${rawName}.jpg`;
       fd.append('photo', {
         uri,
         name: filename,
-        type: 'image/jpeg',
+        type: photo.mimeType || 'image/jpeg',
       });
 
       await uploadVisit(fd);
       Alert.alert('Success', 'Field visit with photo & GPS saved!');
       onSuccess();
     } catch (err) {
-      Alert.alert('Submit Failed', err.message);
+      Alert.alert('Submit Failed', err?.message || 'Could not upload visit. Check internet connection.');
     } finally {
       setSubmitting(false);
     }
@@ -127,7 +172,7 @@ export default function VisitFormScreen({ loanCase, onCancel, onSuccess }) {
                 Lat: {gps.latitude.toFixed(5)} · Lng: {gps.longitude.toFixed(5)} (±{Math.round(gps.accuracy || 0)}m)
               </Text>
             ) : (
-              <Text style={[styles.gpsSub, { color: '#dc2626' }]}>GPS unavailable</Text>
+              <Text style={[styles.gpsSub, { color: '#dc2626' }]}>GPS unavailable (tap locate icon to retry)</Text>
             )}
           </View>
           <TouchableOpacity style={styles.refreshGps} onPress={lockGps}>
@@ -147,6 +192,17 @@ export default function VisitFormScreen({ loanCase, onCancel, onSuccess }) {
             </View>
           )}
         </TouchableOpacity>
+
+        <View style={styles.photoBtnRow}>
+          <TouchableOpacity style={styles.photoAltBtn} onPress={takeCameraPhoto}>
+            <Ionicons name="camera-outline" size={16} color="#2563eb" />
+            <Text style={styles.photoAltText}>{photo ? 'Retake Camera Photo' : 'Open Camera'}</Text>
+          </TouchableOpacity>
+          <TouchableOpacity style={styles.photoAltBtn} onPress={pickFromGallery}>
+            <Ionicons name="images-outline" size={16} color="#475569" />
+            <Text style={[styles.photoAltText, { color: '#475569' }]}>Choose from Gallery</Text>
+          </TouchableOpacity>
+        </View>
 
         {/* Disposition Chips */}
         <Text style={styles.label}>Visit Outcome / Disposition</Text>
@@ -267,12 +323,26 @@ const styles = StyleSheet.create({
     borderColor: '#93c5fd',
     alignItems: 'center',
     justifyContent: 'center',
-    marginBottom: 16,
+    marginBottom: 8,
     overflow: 'hidden',
   },
   previewImg: { width: '100%', height: '100%' },
   cameraText: { fontSize: 14, fontWeight: '700', color: '#2563eb', marginTop: 8 },
   cameraHint: { fontSize: 11, color: '#64748b', marginTop: 2 },
+  photoBtnRow: { flexDirection: 'row', gap: 8, marginBottom: 14 },
+  photoAltBtn: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    backgroundColor: '#fff',
+    borderWidth: 1,
+    borderColor: '#cbd5e1',
+    borderRadius: 8,
+    paddingVertical: 9,
+  },
+  photoAltText: { fontSize: 12, fontWeight: '700', color: '#2563eb' },
   label: { fontSize: 12, fontWeight: '700', color: '#334155', marginBottom: 6, marginTop: 4 },
   chipsWrap: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: 14 },
   chip: { paddingHorizontal: 12, paddingVertical: 7, borderRadius: 999, backgroundColor: '#e2e8f0' },
