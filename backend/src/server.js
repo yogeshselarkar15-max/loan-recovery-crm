@@ -61,7 +61,7 @@ app.use('/api/attendance', attendanceRoutes);
 
 // Free Agent Android APK Download Page (Play Store-like shareable link)
 app.get('/download', (req, res) => {
-  const apkUrl = process.env.AGENT_APK_URL || 'https://expo.dev/artifacts/eas/GhJ9qEfaKp6rMfLVeKGb7cm-WqGfhZefBF5oKs7g6E8.apk';
+  const apkUrl = process.env.AGENT_APK_URL || 'https://expo.dev/artifacts/eas/zapPRtaz6T3dvjt0-1WnK2JTA5ZP158y4aXbdzFK1zo.apk';
   res.setHeader('Content-Type', 'text/html; charset=utf-8');
   res.send(`<!DOCTYPE html>
 <html lang="en">
@@ -92,14 +92,14 @@ app.get('/download', (req, res) => {
       <img src="/icon.png" alt="RecoverTrack" style="width:62px;height:62px;border-radius:16px;object-fit:cover;flex-shrink:0;" />
       <div>
         <h1>RecoverTrack Agent</h1>
-        <div class="sub">Official Field Loan Recovery App · v1.0.0</div>
+        <div class="sub">Official Field Loan Recovery App · v1.1.0</div>
       </div>
     </div>
     <div class="pills">
-      <span class="pill">Android APK</span>
-      <span class="pill">Live GPS Tracking</span>
-      <span class="pill">Camera Visit Proof</span>
-      <span class="pill">CRM & Receipts</span>
+      <span class="pill">Selfie Attendance & KM</span>
+      <span class="pill">Nearby Route Planner</span>
+      <span class="pill">GPS Watermarked Proof</span>
+      <span class="pill">Broken PTP Alerts</span>
     </div>
     <a class="dl-btn" href="${apkUrl}">Download Android App (.apk)</a>
     <div class="steps">
